@@ -1,0 +1,27 @@
+[1.860s] Invoking command in '/home/robot/robotws/build/demo134': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/demo134/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/demo134/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/demo134/build --no-deps symlink_data
+[2.315s] running develop
+[2.619s] running egg_info
+[2.619s] creating demo134.egg-info
+[2.651s] writing demo134.egg-info/PKG-INFO
+[2.652s] writing dependency_links to demo134.egg-info/dependency_links.txt
+[2.652s] writing entry points to demo134.egg-info/entry_points.txt
+[2.653s] writing requirements to demo134.egg-info/requires.txt
+[2.653s] writing top-level names to demo134.egg-info/top_level.txt
+[2.653s] writing manifest file 'demo134.egg-info/SOURCES.txt'
+[2.714s] reading manifest file 'demo134.egg-info/SOURCES.txt'
+[2.715s] writing manifest file 'demo134.egg-info/SOURCES.txt'
+[2.750s] running build_ext
+[2.750s] Creating /home/robot/robotws/install/demo134/lib/python3.12/site-packages/demo134.egg-link (link to .)
+[2.751s] Installing demo134 script to /home/robot/robotws/install/demo134/lib/demo134
+[2.751s] Installing plothebi script to /home/robot/robotws/install/demo134/lib/demo134
+[2.752s] 
+[2.752s] Installed /home/robot/robotws/build/demo134
+[2.752s] running symlink_data
+[2.752s] creating /home/robot/robotws/install/demo134/share/ament_index
+[2.753s] creating /home/robot/robotws/install/demo134/share/ament_index/resource_index
+[2.753s] creating /home/robot/robotws/install/demo134/share/ament_index/resource_index/packages
+[2.753s] symbolically linking /home/robot/robotws/build/demo134/resource/demo134 -> /home/robot/robotws/install/demo134/share/ament_index/resource_index/packages
+[2.753s] symbolically linking /home/robot/robotws/build/demo134/package.xml -> /home/robot/robotws/install/demo134/share/demo134
+[2.753s] creating /home/robot/robotws/install/demo134/share/demo134/launch
+[2.753s] symbolically linking /home/robot/robotws/build/demo134/launch/demo134.launch.py -> /home/robot/robotws/install/demo134/share/demo134/launch
+[2.807s] Invoked command in '/home/robot/robotws/build/demo134' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/demo134/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/demo134/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/demo134/build --no-deps symlink_data
