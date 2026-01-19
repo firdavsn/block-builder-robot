@@ -1,0 +1,44 @@
+[2.087s] Invoking command in '/home/robot/robotws/build/threedof': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/threedof/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/threedof/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/threedof/build --no-deps symlink_data
+[2.807s] running develop
+[3.123s] running egg_info
+[3.123s] creating threedof.egg-info
+[3.153s] writing threedof.egg-info/PKG-INFO
+[3.153s] writing dependency_links to threedof.egg-info/dependency_links.txt
+[3.154s] writing entry points to threedof.egg-info/entry_points.txt
+[3.154s] writing requirements to threedof.egg-info/requires.txt
+[3.154s] writing top-level names to threedof.egg-info/top_level.txt
+[3.154s] writing manifest file 'threedof.egg-info/SOURCES.txt'
+[3.217s] reading manifest file 'threedof.egg-info/SOURCES.txt'
+[3.218s] writing manifest file 'threedof.egg-info/SOURCES.txt'
+[3.248s] running build_ext
+[3.248s] Creating /home/robot/robotws/install/threedof/lib/python3.12/site-packages/threedof.egg-link (link to .)
+[3.249s] Installing plothebi script to /home/robot/robotws/install/threedof/lib/threedof
+[3.249s] Installing receivepoint script to /home/robot/robotws/install/threedof/lib/threedof
+[3.249s] Installing touchtable script to /home/robot/robotws/install/threedof/lib/threedof
+[3.250s] 
+[3.250s] Installed /home/robot/robotws/build/threedof
+[3.250s] running symlink_data
+[3.250s] creating /home/robot/robotws/install/threedof/share/ament_index
+[3.250s] creating /home/robot/robotws/install/threedof/share/ament_index/resource_index
+[3.251s] creating /home/robot/robotws/install/threedof/share/ament_index/resource_index/packages
+[3.251s] symbolically linking /home/robot/robotws/build/threedof/resource/threedof -> /home/robot/robotws/install/threedof/share/ament_index/resource_index/packages
+[3.251s] symbolically linking /home/robot/robotws/build/threedof/package.xml -> /home/robot/robotws/install/threedof/share/threedof
+[3.251s] creating /home/robot/robotws/install/threedof/share/threedof/launch
+[3.251s] symbolically linking /home/robot/robotws/build/threedof/launch/pieces.launch.py -> /home/robot/robotws/install/threedof/share/threedof/launch
+[3.252s] symbolically linking /home/robot/robotws/build/threedof/launch/testlink.launch.py -> /home/robot/robotws/install/threedof/share/threedof/launch
+[3.252s] symbolically linking /home/robot/robotws/build/threedof/launch/showrobotdrivenbygui.launch.py -> /home/robot/robotws/install/threedof/share/threedof/launch
+[3.252s] symbolically linking /home/robot/robotws/build/threedof/launch/testurdf.launch.py -> /home/robot/robotws/install/threedof/share/threedof/launch
+[3.252s] symbolically linking /home/robot/robotws/build/threedof/launch/showrobotmanual.launch.py -> /home/robot/robotws/install/threedof/share/threedof/launch
+[3.252s] symbolically linking /home/robot/robotws/build/threedof/launch/touchtable.launch.py -> /home/robot/robotws/install/threedof/share/threedof/launch
+[3.252s] creating /home/robot/robotws/install/threedof/share/threedof/rviz
+[3.252s] symbolically linking /home/robot/robotws/build/threedof/rviz/viewurdf.rviz -> /home/robot/robotws/install/threedof/share/threedof/rviz
+[3.253s] creating /home/robot/robotws/install/threedof/share/threedof/urdf
+[3.253s] symbolically linking /home/robot/robotws/build/threedof/urdf/link.urdf -> /home/robot/robotws/install/threedof/share/threedof/urdf
+[3.253s] symbolically linking /home/robot/robotws/build/threedof/urdf/threedof.urdf -> /home/robot/robotws/install/threedof/share/threedof/urdf
+[3.253s] creating /home/robot/robotws/install/threedof/share/threedof/meshes
+[3.253s] symbolically linking /home/robot/robotws/build/threedof/meshes/upperarm.stl -> /home/robot/robotws/install/threedof/share/threedof/meshes
+[3.253s] symbolically linking /home/robot/robotws/build/threedof/meshes/X8.stl -> /home/robot/robotws/install/threedof/share/threedof/meshes
+[3.253s] symbolically linking /home/robot/robotws/build/threedof/meshes/pointer.stl -> /home/robot/robotws/install/threedof/share/threedof/meshes
+[3.253s] symbolically linking /home/robot/robotws/build/threedof/meshes/basiclink.dae -> /home/robot/robotws/install/threedof/share/threedof/meshes
+[3.253s] symbolically linking /home/robot/robotws/build/threedof/meshes/basiclink.stl -> /home/robot/robotws/install/threedof/share/threedof/meshes
+[3.254s] symbolically linking /home/robot/robotws/build/threedof/meshes/X5.stl -> /home/robot/robotws/install/threedof/share/threedof/meshes

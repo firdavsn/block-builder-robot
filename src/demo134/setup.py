@@ -30,7 +30,8 @@ setup(
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
-            'demo134    = demo134.demo134:main',
+            'goals1     = demo134.goals1:main',
+            'goals2     = demo134.goals2:main',
             'plothebi   = demo134.plothebi:main',
         ],
     },

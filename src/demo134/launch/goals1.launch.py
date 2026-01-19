@@ -24,13 +24,13 @@ def generate_launch_description():
         output     = 'screen',
         parameters = [{'family': 'robotlab'},
                       {'motors': ['4.5', '4.4', '4.3']},
-                      {'joints': ['one', 'two', 'three']}])
+                      {'joints': ['base', 'shoulder', 'elbow']}])
 
     # Configure a node for the simple demo.
     node_demo = Node(
         name       = 'demo', 
         package    = 'demo134',
-        executable = 'demo134',
+        executable = 'goals1',
         output     = 'screen')
 
 
