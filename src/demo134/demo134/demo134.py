@@ -39,7 +39,7 @@ from demo134.TrajectoryUtils    import goto5
 #
 RATE = 100.0            # Hertz
 NUM_DOFS = 3
-BASE_INIT = -0.37
+BASE_INIT = 0.95
 EPS = 1e-2
 
 @dataclass
@@ -111,7 +111,6 @@ class DemoNode(Node):
 
         # Create a temporary subscriber to grab the initial position.
         self.q0 = self.grabfbk()
-        self.get_logger().info("Initial positions: %r" % self.q0)
 
         ##############################################################
         # INITIALIZE YOUR TRAJECTORY DATA!
@@ -125,7 +124,7 @@ class DemoNode(Node):
             TrajectoryState(name='1b', duration=3, q=np.array([BASE_INIT, 0, 0])),
             TrajectoryState(name='2',  duration=3, q=np.array([BASE_INIT + pi/2, 0, pi/2])),
             TrajectoryState(name='3',  duration=3, q=np.array([BASE_INIT - pi/2, 0, pi/2])),
-            TrajectoryState(name='4',  duration=3, q=np.array([BASE_INIT - pi/2, pi/2, 0])),
+            TrajectoryState(name='4',  duration=3, q=np.array([BASE_INIT - pi/2, -pi/2, 0])),
         ])
 
         ##############################################################
