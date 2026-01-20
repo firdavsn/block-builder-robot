@@ -40,14 +40,6 @@ def damped_pinv(J: np.ndarray, gamma: float = 0.001) -> np.ndarray:
     condition_number = S[0] / S[-1] if S[-1] != 0.0 else 0.0
     return Jpinv, condition_number
 
-def compute_gravity_constant(
-    mass: float = 0.5,    # kg
-    length: float = 0.35,  # m
-    g: float = 9.81 # m/s^2
-):
-    A = length * mass * g
-    B = 0  # assuming start in stand-up position
-    return A, B
 
 class Trajectory:
     def __init__(self, node, q0: np.ndarray, q_init: np.ndarray, dt: float, chain=KinematicChain,):
@@ -59,7 +51,6 @@ class Trajectory:
         self.logger.info(f"Initial position p0: {self.p0}")
         self.dt = dt
         self.chain = chain
-        self.A, self.B = compute_gravity_constant()
         self.prev_p_desired = None
         self.lambda_ = 20
         
@@ -130,11 +121,6 @@ class Trajectory:
         for state in iterator:
             self.add_state(state, prioritize=prioritize, t=t)
 
-    def gravity(self, q: np.ndarray):
-        q_shoulder = q[1] + self.q_init[1]
-        tau_shoulder = self.A * np.sin(q_shoulder) + self.B * np.cos(q_shoulder)
-        return -np.array([0, tau_shoulder, 0])
-
     def _ensure_valid_q0(self, q_curr: np.ndarray):
         if len(self.trajectory_states) == 0:
             self.q0 = q_curr
@@ -175,7 +161,7 @@ class Trajectory:
         self, 
         t: float, 
         q_curr: np.ndarray, 
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray]:
         self._pop_completed_states(t, q_curr)
         
         # Get current state
@@ -183,8 +169,7 @@ class Trajectory:
             state_curr = self.trajectory_states[0]
         else:
             q = self.q0
-            tau = self.gravity(q_curr)
-            return q, np.zeros_like(q), tau
+            return q, np.zeros_like(q)
 
         self._ensure_q_p_init(state_curr, q_curr)
                 
@@ -197,6 +182,5 @@ class Trajectory:
         else:
             q, qd = self.ikin(state_curr, t, q_curr)
             
-        tau = self.gravity(q_curr)
-        return q, qd, tau
+        return q, qd
     
