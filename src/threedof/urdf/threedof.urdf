@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 
-<robot name="threedofexample">
+<robot name="threedof">
 
   <!-- ******************************************************** -->
   <!-- ******************* Kinematic Chain ******************** -->
@@ -50,7 +50,7 @@
   <joint name="base" type="continuous">
     <parent link="basemotor"/> <!--Bottom of basemotor-->
     <child  link="lbracket"/> <!--Top of basemotor-->
-    <origin xyz="0 0 0.0451" rpy="0 0 -0.95"/> <!--z: half basemotor thickness-->
+    <origin xyz="0 0 0.0451" rpy="0 0 -0.20"/> <!--z: half basemotor thickness-->
     <axis   xyz="0 0 1"/>
   </joint>
 
@@ -102,7 +102,7 @@
   <joint name="shoulder" type="continuous">
     <parent link="shouldermotor"/> <!--Front of shouldermotor-->
     <child  link="upperarm"/> <!--Middle of shouldermotor cylinder-->
-    <origin xyz="0 0 0.0311" rpy="0 0 -0.03"/>
+    <origin xyz="0 0 0.0311" rpy="0 0 -0.03049"/>
     <axis   xyz="0 0 1"/>
   </joint>
 
@@ -140,7 +140,7 @@
   <joint name="elbow" type="continuous">
     <parent link="elbowmotor"/>
     <child  link="lowerarm"/>
-    <origin xyz="0 0 0.0311" rpy="0 0 -0.03"/>
+    <origin xyz="0 0 0.0311" rpy="0 0 -0.0289"/>
     <axis   xyz="0 0 1"/>
   </joint>
 

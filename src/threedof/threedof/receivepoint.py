@@ -55,6 +55,8 @@ class DemoNode(Node):
         
         # Report.
         self.get_logger().info("Received point %r, %r, %r" % (x,y,z))
+        
+    
 
 
 #

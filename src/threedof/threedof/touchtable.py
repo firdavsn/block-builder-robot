@@ -28,17 +28,27 @@ from math               import pi, sin, cos, acos, atan2, sqrt, fmod, exp
 from asyncio            import Future
 from rclpy.node         import Node
 from geometry_msgs.msg  import PoseStamped, TwistStamped
-from geometry_msgs.msg  import TransformStamped
+from geometry_msgs.msg  import TransformStamped, Point
 from sensor_msgs.msg    import JointState
 from std_msgs.msg       import Header
 from std_msgs.msg       import Float32MultiArray
 
+from threedof.TrajectoryUtils import goto5
+from threedof.trajectory import Trajectory, TrajectoryState, P_OR_Q
+from threedof.KinematicChain import KinematicChain
+from threedof.config import RATE, Q_INIT, Q_READY, JOINT_NAMES, DURATION, OUTER_RADIUS, \
+                              INNER_RADIUS, BASE_MOTOR_POS, TAU_DRIFT, POSITION_ERROR_THRESHOLD, \
+                              VELOCITY_ERROR_THRESHOLD, EFFORT_ERROR_THRESHOLD, TEST_GRAVITY
 
-#
-#   Definitions
-#
-RATE = 100.0            # Hertz
 
+def is_point_reachable(p: np.ndarray) -> bool:
+    p_rel = p - BASE_MOTOR_POS
+
+    #### Current implementation -- only care about table XY reachability
+    r_xy = sqrt(p_rel[0]**2 + p_rel[1]**2)
+    if r_xy > OUTER_RADIUS or r_xy < INNER_RADIUS or p[0] <= 0 or p[1] <= 0 or p[2] < 0:
+        return False
+    return True
 
 #
 #   DEMO Node Class
@@ -57,43 +67,62 @@ class DemoNode(Node):
         self.future = future
 
         # Create a temporary subscriber to grab the initial position.
-        self.position0 = self.grabfbk()
-        self.get_logger().info("Initial positions: %r" % self.position0)
+        self.q0 = self.grabfbk()
+        self.get_logger().info("Initial positions: %r" % self.q0)
 
         ##############################################################
         # INITIALIZE YOUR DATA!
 
-        # Put more stuff here?
+        # Actual states
+        self.q = self.q0
+        self.qd = np.zeros_like(self.q0)
+        self.tau = np.zeros_like(self.q0)
 
+        # Command states
+        self.qc = None
+        self.qdc = None
+        self.tauc = None
 
+        self.get_logger().info(f"self.q0: {self.q0}")
+
+        self.chain = KinematicChain(self, "world", "tip", JOINT_NAMES)
+        self.trajectory = Trajectory(self, self.q0, q_init=Q_INIT.copy(), dt=1/RATE, chain=self.chain)
+        self.trajectory.add_states([
+            TrajectoryState(label="ready_1", min_duration=3, q=np.array([self.q0[0], 0, self.q0[0]]), mode=P_OR_Q.Q),
+            TrajectoryState(label="ready_2", min_duration=2, q=Q_READY.copy(), mode=P_OR_Q.Q),
+            
+            # TrajectoryState(label='point_1', min_duration=5, p=np.array([0.37, 0.60, 0]), mode=P_OR_Q.P),
+            TrajectoryState(label='point_1', min_duration=DURATION, p=np.array([0.37, 0.60, 0]), mode=P_OR_Q.P),
+            # TrajectoryState(label="ready_3", min_duration=2, q=Q_READY, mode=P_OR_Q.Q),
+            # TrajectoryState(label='point_2', min_duration=5, p=np.array([0.18, 0.229, 0]), mode=P_OR_Q.P),
+            # TrajectoryState(label="ready_4", min_duration=2, q=Q_READY, mode=P_OR_Q.Q),
+            # TrajectoryState(label='point_3', min_duration=5, p=np.array([0.858, 0.419, 0.0015]), mode=P_OR_Q.P),
+        ])  
+        
         ##############################################################
-        # Setup the logistics of the node:
-        # Add a publisher to send the joint commands.
         self.pubcmd = self.create_publisher(JointState, '/joint_commands', 10)
+        
 
         # Create a subscriber to continually receive joint state messages.
-        self.actpos = self.position0.copy()
+        self.q = self.q0.copy()
         self.create_subscription(JointState, '/joint_states', self.recvact, 10)
-
-        # Wait for a connection to happen.  This isn't necessary, but
-        # means we don't start until the rest of the system is ready.
+        self.create_subscription(Point, '/point', self.recvpoint, 10)
         self.get_logger().info("Waiting for a /joint_commands subscriber...")
         while(not self.count_subscribers('/joint_commands')):
             pass
 
         # Create a timer to keep calculating/sending commands.
-        rate           = RATE
+        self.dt           = 1 / RATE
         self.starttime = self.get_clock().now()
-        self.timer     = self.create_timer(1/rate, self.update)
+        self.timer     = self.create_timer(self.dt, self.update)
         self.get_logger().info("Sending commands with dt of %f seconds (%fHz)" %
-                               (self.timer.timer_period_ns * 1e-9, rate))
+                               (self.timer.timer_period_ns * 1e-9, RATE))
 
     # Shutdown
     def shutdown(self):
         # Destroy the timer, then shut down the node.
         self.timer.destroy()
         self.destroy_node()
-
 
     # Grab a single feedback - DO NOT CALL THIS REPEATEDLY!
     def grabfbk(self):
@@ -124,33 +153,89 @@ class DemoNode(Node):
         cmdmsg.effort          = eff
         self.pubcmd.publish(cmdmsg)
 
+    def get_t(self):
+        now = self.get_clock().now()
+        return (now - self.starttime).nanoseconds * 1e-9
 
     ######################################################################
     # Handlers
 
     # Receive actual state - called repeatedly by incoming messages.
     def recvact(self, msg):
-        # Save the actual position.
-        self.actpos = msg.position
+        # Save the actual states.
+        self.q = np.array(msg.position)
+        self.qd = np.array(msg.velocity)
+        self.tau = np.array(msg.effort)
+    
+    def recvpoint(self, pointmsg):
+        # Extract the data.
+        x = pointmsg.x
+        y = pointmsg.y
+        z = pointmsg.z
+        prioritize = False  # TODO: input from msg
+        p = np.array([x, y, z])
+        
+        # Report.
+        self.get_logger().info("Received point %r, %r, %r" % (x,y,z))
+        
+        # Ensure point is reachable
+        is_reachable = is_point_reachable(p)
+        if not is_reachable:
+            self.get_logger().info("Point is not reachable, ignoring.")
+            return
+
+        # Add to trajectory
+        t = self.get_t()
+        ready = TrajectoryState(
+            label=f"ready-t={t}",
+            q=Q_READY.copy(),
+            min_duration=DURATION,
+            mode=P_OR_Q.Q,
+        )
+        point = TrajectoryState(
+            label=f"recvpoint-t={t}",
+            p=p,
+            min_duration=DURATION,
+            mode=P_OR_Q.P,
+        )
+        self.trajectory.add_states([ready, point], prioritize=prioritize, t=t)
 
     # Timer (100Hz) update.
     def update(self):
-        # Grab the current time.
-        now = self.get_clock().now()
-        t   = (now - self.starttime).nanoseconds * 1e-9
+        t = self.get_t()
+        
+        # Check errors
+        if self.qc is not None and self.qdc is not None and self.tauc is not None:
+            pos_error = np.linalg.norm(self.qc - self.q)
+            vel_error = np.linalg.norm(self.qdc - self.qd)
+            eff_error = np.linalg.norm(self.tauc - self.tau)
+            if pos_error > POSITION_ERROR_THRESHOLD:
+                self.get_logger().info(f"Pos error = {pos_error:.3f}. Actual q = {self.q}, Command q = {self.qc}")
+                self.trajectory.clear_states(self.q)
+            if vel_error > VELOCITY_ERROR_THRESHOLD:
+                self.get_logger().info(f"Vel error = {vel_error:.3f}. Actual qd = {self.qd}, Command qd = {self.qdc}")
+                self.trajectory.clear_states(self.q)
+            if eff_error > EFFORT_ERROR_THRESHOLD:
+                self.get_logger().info(f"Effort error = {eff_error:.3f}. Actual tau = {self.tau}, Command tau = {self.tauc}")
+                self.trajectory.clear_states(self.q)
+            self.get_logger().debug(f"Position error: {pos_error:.3f}, Velocity error: {vel_error:.3f}, Effort error: {eff_error:.3f}")
+        
+        q, qd, tau = self.trajectory.get_update(t, self.q)
+        tau += TAU_DRIFT
+        
+        # p = self.chain.fkin(self.q)[0]
+        # self.get_logger().info(f"t={t:.2f}, q={q}, qd={qd}, tau={tau}")
+        # self.get_logger().info(f'Actual q={self.q}, qd={self.qd}, tau={self.tau}')
+        
+        # Set Command states
+        if TEST_GRAVITY:
+            q = np.array([])
+            qd = np.array([])
+        self.sendcmd(q, qd, tau)
 
-        # Compute the trajectory.
-        qd    = [0.0, 0.0, 0.0]
-        qddot = [0.0, 0.0, 0.0]
-        tau   = [0.0, 0.0, 0.0]
-
-        # To test the gravity compensation:
-        #qd    = []
-        #qddot = []
-        #tau   = [0.0, 0.0, 0.0]
-
-        # Send.
-        self.sendcmd(qd, qddot, tau)
+        self.qc = q if len(q) > 0 else None
+        self.qdc = qd if len(qd) > 0 else None
+        self.tauc = tau if len(tau) > 0 else None
 
 
 #
@@ -164,7 +249,7 @@ def main(args=None):
     future = Future()
 
     # Instantiate the DEMO node.
-    node = DemoNode('demo', future)
+    node = DemoNode('touchtable', future)
 
     # Spin, meaning keep running (taking care of the timer callbacks
     # and message passing), until interrupted or the node is complete

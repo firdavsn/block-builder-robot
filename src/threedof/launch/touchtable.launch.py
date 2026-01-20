@@ -33,7 +33,7 @@ def generate_launch_description():
 
     # Locate/load the robot's URDF file (XML).
     # urdf = os.path.join(pkgdir('threedof'), 'urdf/threedof.urdf')
-    urdf = os.path.join(pkgdir('threedof'), 'urdf/threedofexample.urdf')
+    urdf = os.path.join(pkgdir('threedof'), 'urdf/threedof.urdf')
     with open(urdf, 'r') as file:
         robot_description = file.read()
 
@@ -65,11 +65,11 @@ def generate_launch_description():
         executable = 'hebinode',
         output     = 'screen',
         parameters = [{'family':   'robotlab'},
-                      {'motors':   ['7.5',  '7.4',      '7.3']},
+                      {'motors':   ['4.5',  '4.4',      '4.3']},
                       {'joints':   ['base', 'shoulder', 'elbow']}],
         on_exit    = Shutdown())
 
-    # Configure a trajectory node.  PLACEHOLDER FOR YOUR CODE!!
+    # Configure a trajectory node.
     node_trajectory = Node(
         name       = 'touchtable', 
         package    = 'threedof',

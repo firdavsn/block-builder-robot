@@ -39,7 +39,7 @@ from demo134.TrajectoryUtils    import goto5
 #
 RATE = 100.0            # Hertz
 NUM_DOFS = 3
-BASE_INIT = 0.95
+BASE_INIT = 0.17
 EPS = 1e-2
 
 @dataclass
@@ -120,8 +120,8 @@ class DemoNode(Node):
 
         self.trajectory = Trajectory(self.q0)
         self.trajectory.add_states([
-            # TrajectoryState(name='1a', duration=3, q=np.array([self.q0[0], 0, self.q0[2]])),
-            # TrajectoryState(name='1b', duration=3, q=np.array([BASE_INIT, 0, 0])),
+            TrajectoryState(name='1a', duration=3, q=np.array([self.q0[0], 0, self.q0[2]])),
+            TrajectoryState(name='1b', duration=3, q=np.array([BASE_INIT, 0, 0])),
             # TrajectoryState(name='2',  duration=3, q=np.array([BASE_INIT + pi/2, 0, pi/2])),
             # TrajectoryState(name='3',  duration=3, q=np.array([BASE_INIT - pi/2, 0, pi/2])),
             # TrajectoryState(name='4',  duration=3, q=np.array([BASE_INIT - pi/2, -pi/2, 0])),
@@ -201,6 +201,7 @@ class DemoNode(Node):
         t = self.get_t()
         
         q, qd, qdd = self.trajectory.get_update(t)
+        self.get_logger().info(f"t={t:.2f}, q={q}, qd={qd}, qdd={qdd}")
         
         # Send.
         self.sendcmd(q, qd, qdd)
