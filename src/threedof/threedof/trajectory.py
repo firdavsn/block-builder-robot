@@ -41,7 +41,7 @@ def damped_pinv(J: np.ndarray, gamma: float = 0.001) -> np.ndarray:
     return Jpinv, condition_number
 
 def compute_gravity_constant(
-    mass: float = 0.53,    # kg
+    mass: float = 0.5,    # kg
     length: float = 0.35,  # m
     g: float = 9.81 # m/s^2
 ):
@@ -52,10 +52,11 @@ def compute_gravity_constant(
 class Trajectory:
     def __init__(self, node, q0: np.ndarray, q_init: np.ndarray, dt: float, chain=KinematicChain,):
         self.node = node
+        self.logger = node.get_logger()
         self.q_init = q_init
         self.trajectory_states: deque[TrajectoryState] = deque([])
         self.p0 = chain.fkin(q0)[0]
-        self.node.get_logger().info(f"Initial position p0: {self.p0}")
+        self.logger.info(f"Initial position p0: {self.p0}")
         self.dt = dt
         self.chain = chain
         self.A, self.B = compute_gravity_constant()
@@ -117,7 +118,7 @@ class Trajectory:
     def clear_states(self, q_curr: np.ndarray):
         self.trajectory_states = deque([])
         self._ensure_valid_q0(q_curr)
-        self.node.get_logger().info("Cleared all trajectory states. Holding current position.")
+        self.logger.info("Cleared all trajectory states. Holding current position.")
 
     def add_states(
         self, 
@@ -129,12 +130,6 @@ class Trajectory:
         for state in iterator:
             self.add_state(state, prioritize=prioritize, t=t)
 
-    def fkin(self):
-        pass
-    
-    def ikin(self):
-        pass
-
     def gravity(self, q: np.ndarray):
         q_shoulder = q[1] + self.q_init[1]
         tau_shoulder = self.A * np.sin(q_shoulder) + self.B * np.cos(q_shoulder)
@@ -144,18 +139,46 @@ class Trajectory:
         if len(self.trajectory_states) == 0:
             self.q0 = q_curr
 
+    def _pop_completed_states(self, t: float, q_curr: np.ndarray):
+        while self.trajectory_states and t >= self.trajectory_states[0].t_at_end:
+            self.trajectory_states.popleft()
+            self._ensure_valid_q0(q_curr)
+            self.logger.info("Completed a trajectory state.")
+            
+    def _ensure_q_p_init(self, state: TrajectoryState, q_curr: np.ndarray):
+        if state.q_init is None:
+            state.q_init = q_curr
+        if state.p_init is None:
+            state.p_init = self.chain.fkin(q_curr)[0]
+
+    def ikin(
+        self, 
+        state: TrajectoryState, 
+        t: float,
+        q_curr: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        # Velocity inverse kinematics
+        t_state = t - state.t_at_start
+        state_duration = state.min_duration
+        (curr_p, _, Jv, _) = self.chain.fkin(q_curr)
+        p, v, a = goto5(t_state, state_duration, state.p_init, state.p)
+        if self.prev_p_desired is None or t - self.dt <= state.t_at_start:
+            self.prev_p_desired = curr_p
+        Jpinv, _ = damped_pinv(Jv)
+        error = self.prev_p_desired - curr_p
+        qd = Jpinv @ (v + self.lambda_ * error)
+        q = q_curr + qd * self.dt
+        self.prev_p_desired = p
+        return q, qd
+    
     def get_update(
         self, 
         t: float, 
         q_curr: np.ndarray, 
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        logger = self.node.get_logger()
-
-        while self.trajectory_states and t >= self.trajectory_states[0].t_at_end:
-            self.trajectory_states.popleft()
-            self._ensure_valid_q0(q_curr)
-            logger.info("Completed a trajectory state.")
-
+        self._pop_completed_states(t, q_curr)
+        
+        # Get current state
         if self.trajectory_states:
             state_curr = self.trajectory_states[0]
         else:
@@ -163,27 +186,16 @@ class Trajectory:
             tau = self.gravity(q_curr)
             return q, np.zeros_like(q), tau
 
-        if state_curr.q_init is None:
-            state_curr.q_init = q_curr
-        if state_curr.p_init is None:
-            state_curr.p_init = self.chain.fkin(q_curr)[0]
-            
-        t_state = t - state_curr.t_at_start
-        state_duration = state_curr.min_duration
-
+        self._ensure_q_p_init(state_curr, q_curr)
+                
+        # Compute desired q, qd, qdd
         if state_curr.mode == P_OR_Q.Q:
-            q, qd, qdd = goto5(t_state, state_duration, state_curr.q_init, state_curr.q)
+            q, qd, _ = goto5(
+                t - state_curr.t_at_start, state_curr.min_duration, 
+                state_curr.q_init, state_curr.q
+            )
         else:
-            # Velocity inverse kinematics
-            (curr_p, _, Jv, _) = self.chain.fkin(q_curr)
-            p, v, a = goto5(t_state, state_duration, state_curr.p_init, state_curr.p)
-            if self.prev_p_desired is None or t - self.dt <= state_curr.t_at_start:
-                self.prev_p_desired = curr_p
-            Jpinv, _ = damped_pinv(Jv)
-            error = self.prev_p_desired - curr_p
-            qd = Jpinv @ (v + self.lambda_ * error)
-            q = q_curr + qd * self.dt
-            self.prev_p_desired = p
+            q, qd = self.ikin(state_curr, t, q_curr)
             
         tau = self.gravity(q_curr)
         return q, qd, tau

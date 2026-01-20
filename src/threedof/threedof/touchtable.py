@@ -37,7 +37,8 @@ from threedof.TrajectoryUtils import goto5
 from threedof.trajectory import Trajectory, TrajectoryState, P_OR_Q
 from threedof.KinematicChain import KinematicChain
 from threedof.config import RATE, Q_INIT, Q_READY, JOINT_NAMES, DURATION, OUTER_RADIUS, \
-                              INNER_RADIUS, BASE_MOTOR_POS, TAU_DRIFT, POSITION_ERROR_THRESHOLD, \
+                              INNER_RADIUS, BASE_MOTOR_POS, TAU_DRIFT, COLLISION_DETECTION, \
+                              POSITION_ERROR_THRESHOLD, \
                               VELOCITY_ERROR_THRESHOLD, EFFORT_ERROR_THRESHOLD, TEST_GRAVITY
 
 
@@ -92,7 +93,7 @@ class DemoNode(Node):
             TrajectoryState(label="ready_2", min_duration=2, q=Q_READY.copy(), mode=P_OR_Q.Q),
             
             # TrajectoryState(label='point_1', min_duration=5, p=np.array([0.37, 0.60, 0]), mode=P_OR_Q.P),
-            TrajectoryState(label='point_1', min_duration=DURATION, p=np.array([0.37, 0.60, 0]), mode=P_OR_Q.P),
+            TrajectoryState(label='point_1', min_duration=DURATION, p=np.array([0.369, 0.602, 0]), mode=P_OR_Q.P),
             # TrajectoryState(label="ready_3", min_duration=2, q=Q_READY, mode=P_OR_Q.Q),
             # TrajectoryState(label='point_2', min_duration=5, p=np.array([0.18, 0.229, 0]), mode=P_OR_Q.P),
             # TrajectoryState(label="ready_4", min_duration=2, q=Q_READY, mode=P_OR_Q.Q),
@@ -204,8 +205,9 @@ class DemoNode(Node):
     def update(self):
         t = self.get_t()
         
-        # Check errors
-        if self.qc is not None and self.qdc is not None and self.tauc is not None:
+        # Collision detection
+        if COLLISION_DETECTION \
+          and self.qc is not None and self.qdc is not None and self.tauc is not None:
             pos_error = np.linalg.norm(self.qc - self.q)
             vel_error = np.linalg.norm(self.qdc - self.qd)
             eff_error = np.linalg.norm(self.tauc - self.tau)
@@ -221,21 +223,18 @@ class DemoNode(Node):
             self.get_logger().debug(f"Position error: {pos_error:.3f}, Velocity error: {vel_error:.3f}, Effort error: {eff_error:.3f}")
         
         q, qd, tau = self.trajectory.get_update(t, self.q)
-        tau += TAU_DRIFT
-        
-        # p = self.chain.fkin(self.q)[0]
-        # self.get_logger().info(f"t={t:.2f}, q={q}, qd={qd}, tau={tau}")
-        # self.get_logger().info(f'Actual q={self.q}, qd={self.qd}, tau={self.tau}')
-        
-        # Set Command states
-        if TEST_GRAVITY:
-            q = np.array([])
-            qd = np.array([])
-        self.sendcmd(q, qd, tau)
-
         self.qc = q if len(q) > 0 else None
         self.qdc = qd if len(qd) > 0 else None
         self.tauc = tau if len(tau) > 0 else None
+        
+        # Update commands for when testing gravity
+        if TEST_GRAVITY:
+            q = np.array([])
+            qd = np.array([])
+            tau += TAU_DRIFT
+        
+        # Send comands
+        self.sendcmd(q, qd, tau)
 
 
 #
