@@ -16,9 +16,9 @@ BASE_MOTOR_POS = np.array([0.5965, 0.035, 0.0378])
 TAU_DRIFT = np.array([0.1, 0.0, 0.13])  # Newton-meters
 
 COLLISION_DETECTION = True
-POSITION_ERROR_THRESHOLD = 0.1  # radians
+POSITION_ERROR_THRESHOLD = 0.5  # radians
 VELOCITY_ERROR_THRESHOLD = 0.7  # radians/sec
 EFFORT_ERROR_THRESHOLD = 1.5    # Newton-meters
 COLLISION_WAIT_DURATION = 1.0    # seconds
 
-TEST_GRAVITY = True
+TEST_GRAVITY = False

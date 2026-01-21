@@ -1,0 +1,19 @@
+[2.095s] Invoking command in '/home/robot/robotws/build/threedof': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/threedof/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/threedof/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/threedof/build --no-deps symlink_data
+[2.724s] running develop
+[3.024s] running egg_info
+[3.054s] writing threedof.egg-info/PKG-INFO
+[3.054s] writing dependency_links to threedof.egg-info/dependency_links.txt
+[3.055s] writing entry points to threedof.egg-info/entry_points.txt
+[3.055s] writing requirements to threedof.egg-info/requires.txt
+[3.055s] writing top-level names to threedof.egg-info/top_level.txt
+[3.116s] reading manifest file 'threedof.egg-info/SOURCES.txt'
+[3.117s] writing manifest file 'threedof.egg-info/SOURCES.txt'
+[3.148s] running build_ext
+[3.149s] Creating /home/robot/robotws/install/threedof/lib/python3.12/site-packages/threedof.egg-link (link to .)
+[3.149s] Installing plothebi script to /home/robot/robotws/install/threedof/lib/threedof
+[3.150s] Installing receivepoint script to /home/robot/robotws/install/threedof/lib/threedof
+[3.151s] Installing touchtable script to /home/robot/robotws/install/threedof/lib/threedof
+[3.151s] 
+[3.151s] Installed /home/robot/robotws/build/threedof
+[3.151s] running symlink_data
+[3.190s] Invoked command in '/home/robot/robotws/build/threedof' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/threedof/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/threedof/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/threedof/build --no-deps symlink_data

@@ -161,7 +161,7 @@ def jointdata(msgs, t0, jointnames):
 #
 #  Plot the Joint Actual and Command Data
 #
-def plotboth(actmsgs, cmdmsgs, t0, title, jointnames=['all']):
+def plotboth(actmsgs, cmdmsgs, t0, title, jointnames=['all'], figsize=(15, 12)):
     # Process the actual and command messages.
     (nact, tact, pact, vact, eact) = jointdata(actmsgs, t0, jointnames)
     (ncmd, tcmd, pcmd, vcmd, ecmd) = jointdata(cmdmsgs, t0, jointnames)
@@ -177,7 +177,7 @@ def plotboth(actmsgs, cmdmsgs, t0, title, jointnames=['all']):
     tcmd = tcmd - tstart
 
     # Create a figure to plot pos/vel/eff vs. t
-    fig, axs = plt.subplots(3, 1)
+    fig, axs = plt.subplots(3, 1, figsize=figsize)
 
     # Plot the data in the subplots.
     axs[0].plot(tact, pact, linestyle='-' )
@@ -214,7 +214,7 @@ def plotboth(actmsgs, cmdmsgs, t0, title, jointnames=['all']):
 #
 #  Plot the Joint Data (Actual OR Command)
 #
-def plotsolo(jntmsgs, t0, title, jointnames=['all']):
+def plotsolo(jntmsgs, t0, title, jointnames=['all'], figsize=(15, 12)):
     # Process the joint messages.
     (n, t, p, v, e) = jointdata(jntmsgs, t0, jointnames)
 
@@ -224,7 +224,7 @@ def plotsolo(jntmsgs, t0, title, jointnames=['all']):
     t = t - tstart
 
     # Create a figure to plot pos/vel/eff vs. t
-    fig, axs = plt.subplots(3, 1)
+    fig, axs = plt.subplots(3, 1, figsize=figsize)
 
     # Plot the data in the subplots.
     axs[0].plot(t, p)
@@ -290,6 +290,14 @@ def main():
 
     else:
         raise ValueError("No joint data!")
+
+    import os
+    from datetime import datetime
+    file_dir = os.path.dirname(os.path.abspath(__file__))
+    save_path = os.path.join(file_dir, '../../../data/plots/', 'plot.png')
+    print(f'Save Path: {os.path.normpath(save_path)}')
+    os.makedirs(os.path.dirname(save_path), exist_ok=True)
+    plt.savefig(save_path)
 
     # Show
     plt.show()

@@ -98,19 +98,18 @@ class DemoNode(Node):
         self.chain = KinematicChain(self, "world", "tip", JOINT_NAMES)
         self.trajectory = Trajectory(self, self.q0, q_init=Q_INIT.copy(), dt=1/RATE, chain=self.chain)
         self.trajectory.add_states([
-            TrajectoryState(label="ready_1", min_duration=3, q=np.array([self.q0[0], 0, self.q0[2]]), mode=P_OR_Q.Q),
+            TrajectoryState(label="ready_1", min_duration=3, q=np.array([self.q0[0]-Q_INIT[0], 0, self.q0[2]-Q_INIT[2]]), mode=P_OR_Q.Q),
             TrajectoryState(label="ready_2", min_duration=2, q=Q_READY.copy(), mode=P_OR_Q.Q),
             
-            # TrajectoryState(label='point_1', min_duration=5, p=np.array([0.37, 0.60, 0]), mode=P_OR_Q.P),
-            TrajectoryState(label='point_1', min_duration=DURATION, p=np.array([0.371, 0.602, 0]), mode=P_OR_Q.P),
-            # TrajectoryState(label="ready_3", min_duration=2, q=Q_READY, mode=P_OR_Q.Q),
-            # TrajectoryState(label='point_2', min_duration=5, p=np.array([0.18, 0.229, 0]), mode=P_OR_Q.P),
+            TrajectoryState(label='point_1', min_duration=DURATION, p=np.array([0.371, 0.604, 0]), mode=P_OR_Q.P),
+            # TrajectoryState(label="ready_3", min_duration=DURATION, q=Q_READY, mode=P_OR_Q.Q),
+            # TrajectoryState(label='point_2', min_duration=DURATION, p=np.array([0.18, 0.229, 0]), mode=P_OR_Q.P),
             # TrajectoryState(label="ready_4", min_duration=2, q=Q_READY, mode=P_OR_Q.Q),
             # TrajectoryState(label='point_3', min_duration=5, p=np.array([0.858, 0.419, 0.0015]), mode=P_OR_Q.P),
         ])  
         
         self.grav_constants_shoulder = compute_gravity_constants(
-            mass=0.5,
+            mass=0.53,
             length=0.35,
         )
         self.grav_constants_elbow = compute_gravity_constants(
@@ -232,6 +231,8 @@ class DemoNode(Node):
     # Timer (100Hz) update.
     def update(self):
         t = self.get_t()
+        
+        # Handle waiting after collision
         if self.waiting_after_collision is not None:
             self.waiting_after_collision += self.dt
             if self.waiting_after_collision >= COLLISION_WAIT_DURATION:
@@ -246,10 +247,13 @@ class DemoNode(Node):
                     t=t
                 )
                 self.waiting_after_collision = None
+                self.qc = None
+                self.qdc = None
+                self.tauc = None
             else:
                 # Hold position during wait
-                q = np.array([])
-                qd = np.array([])
+                q = self.q
+                qd = np.zeros_like(self.q)
                 tau = self.gravity(self.q) + TAU_DRIFT
                 self.sendcmd(q, qd, tau)
                 return
@@ -275,10 +279,9 @@ class DemoNode(Node):
                 self.get_logger().info("Collision detected! Clearing trajectory.")
                 self.trajectory.clear_states(self.q)
                 self.waiting_after_collision = 0
-                
         
         q, qd = self.trajectory.get_update(t, self.q)
-        tau = self.gravity(q)
+        tau = self.gravity(self.q)
         self.qc = q if len(q) > 0 else None
         self.qdc = qd if len(qd) > 0 else None
         self.tauc = tau if len(tau) > 0 else None
