@@ -21,4 +21,4 @@ VELOCITY_ERROR_THRESHOLD = 0.7  # radians/sec
 EFFORT_ERROR_THRESHOLD = 1.5    # Newton-meters
 COLLISION_WAIT_DURATION = 1.0    # seconds
 
-TEST_GRAVITY = False
+TEST_GRAVITY = True

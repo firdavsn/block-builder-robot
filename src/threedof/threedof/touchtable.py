@@ -51,7 +51,7 @@ def is_point_reachable(p: np.ndarray) -> bool:
         return False
     return True
 
-def compute_gravity_constant(
+def compute_gravity_constants(
     mass: float = 0.5,    # kg
     length: float = 0.35,  # m
     g: float = 9.81 # m/s^2
@@ -98,18 +98,25 @@ class DemoNode(Node):
         self.chain = KinematicChain(self, "world", "tip", JOINT_NAMES)
         self.trajectory = Trajectory(self, self.q0, q_init=Q_INIT.copy(), dt=1/RATE, chain=self.chain)
         self.trajectory.add_states([
-            TrajectoryState(label="ready_1", min_duration=3, q=np.array([self.q0[0], 0, self.q0[0]]), mode=P_OR_Q.Q),
+            TrajectoryState(label="ready_1", min_duration=3, q=np.array([self.q0[0], 0, self.q0[2]]), mode=P_OR_Q.Q),
             TrajectoryState(label="ready_2", min_duration=2, q=Q_READY.copy(), mode=P_OR_Q.Q),
             
             # TrajectoryState(label='point_1', min_duration=5, p=np.array([0.37, 0.60, 0]), mode=P_OR_Q.P),
-            TrajectoryState(label='point_1', min_duration=DURATION, p=np.array([0.369, 0.602, 0]), mode=P_OR_Q.P),
+            TrajectoryState(label='point_1', min_duration=DURATION, p=np.array([0.371, 0.602, 0]), mode=P_OR_Q.P),
             # TrajectoryState(label="ready_3", min_duration=2, q=Q_READY, mode=P_OR_Q.Q),
             # TrajectoryState(label='point_2', min_duration=5, p=np.array([0.18, 0.229, 0]), mode=P_OR_Q.P),
             # TrajectoryState(label="ready_4", min_duration=2, q=Q_READY, mode=P_OR_Q.Q),
             # TrajectoryState(label='point_3', min_duration=5, p=np.array([0.858, 0.419, 0.0015]), mode=P_OR_Q.P),
         ])  
         
-        self.A, self.B = compute_gravity_constant()
+        self.grav_constants_shoulder = compute_gravity_constants(
+            mass=0.5,
+            length=0.35,
+        )
+        self.grav_constants_elbow = compute_gravity_constants(
+            mass=0.03,
+            length=0.15
+        )
         self.waiting_after_collision = None
         
         ##############################################################
@@ -215,8 +222,12 @@ class DemoNode(Node):
 
     def gravity(self, q: np.ndarray):
         q_shoulder = q[1] + Q_INIT[1]
-        tau_shoulder = self.A * np.sin(q_shoulder) + self.B * np.cos(q_shoulder)
-        return -np.array([0, tau_shoulder, 0])
+        q_elbow = q[2] + Q_INIT[2]
+        A_shoulder, B_shoulder = self.grav_constants_shoulder
+        A_elbow, B_elbow = self.grav_constants_elbow
+        tau_shoulder = A_shoulder * np.sin(q_shoulder) + B_shoulder * np.cos(q_shoulder)
+        tau_elbow = A_elbow * np.sin(q_shoulder + q_elbow) + B_elbow * np.cos(q_shoulder + q_elbow)
+        return -np.array([0, tau_shoulder, tau_elbow])
 
     # Timer (100Hz) update.
     def update(self):
