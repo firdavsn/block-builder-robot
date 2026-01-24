@@ -5,6 +5,7 @@ from collections import deque
 
 from threedof.TrajectoryUtils import goto5
 from threedof.KinematicChain import KinematicChain
+from threedof.config import Q_READY
 
 class P_OR_Q(Enum):
     P = 0
@@ -17,7 +18,6 @@ class TrajectoryState:
     q: np.ndarray = None       # joint angles
     p: np.ndarray = None       # x, y, z
     q_init: np.ndarray = None  # previous joint angles
-    p_init: np.ndarray = None  # previous position
     min_duration: float = None # secs
     delay_before: float = 0    # secs
     delay_after: float  = 0    # secs
@@ -52,7 +52,6 @@ class Trajectory:
         self.lambda_ = 20.0
         self.q0 = q0
         self.pos_error = np.zeros(3)
-        # self._ensure_valid_q0(q0)
 
     def _ensure_valid_state(self, state: TrajectoryState):
         # TODO: implement this correctly. IMPORTANT: can cause robot breaking
@@ -73,6 +72,13 @@ class Trajectory:
                 state.p = None
             else:
                 state.q = None
+        
+        # If p or q are missing, compute them using IK or FK
+        if state.mode == P_OR_Q.Q and state.p is None:
+            state.p = self.chain.fkin(state.q)[0]
+        elif state.mode == P_OR_Q.P and state.q is None:
+            state.q = self.ikin(state.p, dt=self.dt)
+        
         return state
 
     def _update_t_start_end(self, t: float):
@@ -95,6 +101,7 @@ class Trajectory:
         state = self._ensure_valid_state(state)
         if not state:
             return
+        
         if prioritize:
             self.trajectory_states.appendleft(state)
         else:
@@ -103,7 +110,7 @@ class Trajectory:
 
     def clear_states(self, q_curr: np.ndarray):
         self.trajectory_states = deque([])
-        self._ensure_valid_q0(q_curr)
+        self.q0 = q_curr
         self.logger.info("Cleared all trajectory states. Holding current position.")
 
     def add_states(
@@ -116,71 +123,78 @@ class Trajectory:
         for state in iterator:
             self.add_state(state, prioritize=prioritize, t=t)
 
-    def _ensure_valid_q0(self, q_curr: np.ndarray):
-        if len(self.trajectory_states) == 0:
-            self.q0 = q_curr
-
-    def _pop_completed_states(self, t: float, q_curr: np.ndarray):
+    def _pop_completed_states(self, t: float):
         while self.trajectory_states and t >= self.trajectory_states[0].t_at_end:
-            self.trajectory_states.popleft()
-            self._ensure_valid_q0(q_curr)
+            popped_state = self.trajectory_states.popleft()
+            self.q0 = popped_state.q
             self.logger.info("Completed a trajectory state.")
             
-    def _ensure_q_p_init(self, state: TrajectoryState, q_curr: np.ndarray):
+    def _ensure_q_init(self, state: TrajectoryState):
         if state.q_init is None:
-            state.q_init = q_curr
-        if state.p_init is None:
-            state.p_init = self.chain.fkin(q_curr)[0]
+            state.q_init = self.q0
 
     def ikin(
         self, 
-        state: TrajectoryState, 
-        t: float,
-        q_curr: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        # Velocity inverse kinematics
+        p_desired: np.ndarray, 
+        q_guess: np.ndarray = Q_READY,
+        max_iter: int = 10000,
+        tolerance = 1e-6,
+        dt = 0.01
+    ) -> np.ndarray:
+        # Define Convergence Criteria
 
-        # Reset position error before starting motion
-        if t <= state.t_at_start + state.delay_before:
-            self.pos_error = np.zeros_like(self.pos_error)
+        # Initial Guess
+        q = q_guess
 
-        t_state = t - state.t_at_start - state.delay_before
-        state_duration = state.min_duration
-        (curr_p, _, Jv, _) = self.chain.fkin(q_curr)
-        p, v, a = goto5(t_state, state_duration, state.p_init, state.p)
-        Jpinv, _ = damped_pinv(Jv)
-        qd = Jpinv @ (v + self.lambda_ * self.pos_error)
-        q = q_curr + qd * self.dt
-        self.pos_error = p - self.chain.fkin(q)[0] # pd - pc
-        return q, qd
-    
+        (p, R, Jv, Jw) = self.chain.fkin(q)
+        e = p_desired  - p
+
+        iter_ = 0
+        while np.linalg.norm(e) > tolerance:
+            if iter_ > max_iter:
+                self.logger.info('IK Solution did not converge')
+                return q
+            qd = np.linalg.pinv(Jv) @  e
+            q = q + qd * dt
+            (p, R, Jv, Jw) = self.chain.fkin(q)
+            e = p_desired - p
+            iter_ += 1
+        
+        return q
+
     def get_update(
         self, 
         t: float, 
-        q_curr: np.ndarray, 
     ) -> tuple[np.ndarray, np.ndarray]:
-        self._pop_completed_states(t, q_curr)
+        self._pop_completed_states(t)
         
-        # Get current state
-        if self.trajectory_states and \
-           self.trajectory_states[0].t_at_start + self.trajectory_states[0].delay_before <= t and \
-           t <= self.trajectory_states[0].t_at_end - self.trajectory_states[0].delay_after:
-            state_curr = self.trajectory_states[0]
-        else: # Hold current pos if no active state or in delay period
-            # self.logger.info("Holding current position.")
-            q = self.q0
-            return q, np.zeros_like(q)
+        # If queue is empty, hold the last known stable position (q0)
+        if not self.trajectory_states:
+            return self.q0, np.zeros_like(self.q0)
 
-        self._ensure_q_p_init(state_curr, q_curr)
-                
-        # Compute desired q, qd, qdd
-        if state_curr.mode == P_OR_Q.Q:
+        state_curr = self.trajectory_states[0]
+        
+        # --- PHASE 1: DELAY BEFORE ---
+        if t < state_curr.t_at_start + state_curr.delay_before:
+            # We are waiting to start. Hold the previous position (q0).
+            return self.q0, np.zeros_like(self.q0)
+
+        self._ensure_q_init(state_curr)
+
+        # --- PHASE 2: ACTIVE MOVEMENT ---
+        if t <= state_curr.t_at_end - state_curr.delay_after:
+            # Compute active trajectory -- q always defined for state
             q, qd, _ = goto5(
-                t - state_curr.t_at_start - state_curr.delay_before, state_curr.min_duration, 
-                state_curr.q_init, state_curr.q
+                t - state_curr.t_at_start - state_curr.delay_before, 
+                state_curr.min_duration, 
+                state_curr.q_init, 
+                state_curr.q
             )
+            if t + self.dt >= state_curr.t_at_end - state_curr.delay_after:
+                self.q0 = state_curr.q
+            return q, qd
+
+        # --- PHASE 3: DELAY AFTER ---
         else:
-            q, qd = self.ikin(state_curr, t, q_curr)
-            
-        return q, qd
-    
+            # Hold final position of current state
+            return self.q0, np.zeros_like(self.q0)

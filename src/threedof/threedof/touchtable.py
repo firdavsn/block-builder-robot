@@ -102,10 +102,12 @@ class DemoNode(Node):
             TrajectoryState(label="ready_2", min_duration=2, q=Q_READY.copy(), mode=P_OR_Q.Q),
             
             TrajectoryState(label='point_1', min_duration=DURATION, p=np.array([0.331, 0.604, 0]), mode=P_OR_Q.P),
-            # TrajectoryState(label="ready_3", min_duration=DURATION, q=Q_READY, mode=P_OR_Q.Q),
-            # TrajectoryState(label='point_2', min_duration=DURATION, p=np.array([0.142, 0.23, 0]), mode=P_OR_Q.P),
-            # TrajectoryState(label="ready_4", min_duration=2, q=Q_READY, mode=P_OR_Q.Q),
-            # TrajectoryState(label='point_3', min_duration=5, p=np.array([0.818, 0.419, 0.0]), mode=P_OR_Q.P),
+            TrajectoryState(label="ready", min_duration=2, q=Q_READY.copy(), mode=P_OR_Q.Q),
+            TrajectoryState(label='point_2', min_duration=DURATION, p=np.array([0.142, 0.23, 0]), mode=P_OR_Q.P),
+            
+            TrajectoryState(label="ready_3", min_duration=DURATION, q=Q_READY, mode=P_OR_Q.Q),
+            TrajectoryState(label="ready_4", min_duration=2, q=Q_READY, mode=P_OR_Q.Q),
+            TrajectoryState(label='point_3', min_duration=5, p=np.array([0.818, 0.4175, 0.0]), mode=P_OR_Q.P),
         ])  
         
         self.grav_constants_shoulder = compute_gravity_constants(
@@ -119,7 +121,6 @@ class DemoNode(Node):
         
         ##############################################################
         self.pubcmd = self.create_publisher(JointState, '/joint_commands', 10)
-        
 
         # Create a subscriber to continually receive joint state messages.
         self.q = self.q0.copy()
@@ -260,7 +261,8 @@ class DemoNode(Node):
         
         self.collision_detection(t)
         
-        q, qd = self.trajectory.get_update(t, self.q)
+        # q, qd = self.trajectory.get_update(t, self.q)  # when using velocity inverse IK
+        q, qd = self.trajectory.get_update(t)
         tau = self.gravity(self.q)
         self.qc = q if len(q) > 0 else None
         self.qdc = qd if len(qd) > 0 else None

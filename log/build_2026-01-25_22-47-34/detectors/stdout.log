@@ -1,0 +1,26 @@
+running develop
+running egg_info
+writing detectors.egg-info/PKG-INFO
+writing dependency_links to detectors.egg-info/dependency_links.txt
+writing entry points to detectors.egg-info/entry_points.txt
+writing requirements to detectors.egg-info/requires.txt
+writing top-level names to detectors.egg-info/top_level.txt
+reading manifest file 'detectors.egg-info/SOURCES.txt'
+writing manifest file 'detectors.egg-info/SOURCES.txt'
+running build_ext
+Creating /home/robot/robotws/install/detectors/lib/python3.12/site-packages/detectors.egg-link (link to .)
+Installing camera_detector script to /home/robot/robotws/install/detectors/lib/detectors
+Installing cameracontrol script to /home/robot/robotws/install/detectors/lib/detectors
+Installing depthincenter script to /home/robot/robotws/install/detectors/lib/detectors
+Installing detectaruco script to /home/robot/robotws/install/detectors/lib/detectors
+Installing facedepth script to /home/robot/robotws/install/detectors/lib/detectors
+Installing facedetector script to /home/robot/robotws/install/detectors/lib/detectors
+Installing hsvtune script to /home/robot/robotws/install/detectors/lib/detectors
+Installing mapping script to /home/robot/robotws/install/detectors/lib/detectors
+Installing touchtable script to /home/robot/robotws/install/detectors/lib/detectors
+Installing writearuco script to /home/robot/robotws/install/detectors/lib/detectors
+
+Installed /home/robot/robotws/build/detectors
+running symlink_data
+symbolically linking /home/robot/robotws/build/detectors/launch/manipulator.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+symbolically linking /home/robot/robotws/build/detectors/launch/detector.py -> /home/robot/robotws/install/detectors/share/detectors/launch

@@ -1,0 +1,19 @@
+[2.704s] Invoking command in '/home/robot/robotws/build/demo134': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/demo134/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/demo134/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/demo134/build --no-deps symlink_data
+[3.441s] running develop
+[4.170s] running egg_info
+[4.221s] writing demo134.egg-info/PKG-INFO
+[4.222s] writing dependency_links to demo134.egg-info/dependency_links.txt
+[4.222s] writing entry points to demo134.egg-info/entry_points.txt
+[4.223s] writing requirements to demo134.egg-info/requires.txt
+[4.223s] writing top-level names to demo134.egg-info/top_level.txt
+[4.366s] reading manifest file 'demo134.egg-info/SOURCES.txt'
+[4.369s] writing manifest file 'demo134.egg-info/SOURCES.txt'
+[4.423s] running build_ext
+[4.423s] Creating /home/robot/robotws/install/demo134/lib/python3.12/site-packages/demo134.egg-link (link to .)
+[4.424s] Installing goals1 script to /home/robot/robotws/install/demo134/lib/demo134
+[4.425s] Installing goals2 script to /home/robot/robotws/install/demo134/lib/demo134
+[4.425s] Installing plothebi script to /home/robot/robotws/install/demo134/lib/demo134
+[4.426s] 
+[4.426s] Installed /home/robot/robotws/build/demo134
+[4.427s] running symlink_data
+[4.488s] Invoked command in '/home/robot/robotws/build/demo134' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/demo134/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/demo134/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/demo134/build --no-deps symlink_data

@@ -1,0 +1,1 @@
+Invoking command in '/home/robot/robotws/build/usb_cam': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/home/robot/robotws/install/detectors:/home/robot/robotws/install/threedof:/home/robot/robotws/install/hebiros:/home/robot/robotws/install/demo134:/opt/ros/jazzy DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --build /home/robot/robotws/build/usb_cam -- -j4 -l4

@@ -1,0 +1,520 @@
+[0.140s] DEBUG:colcon:Command line arguments: ['/usr/bin/colcon', 'build', '--symlink-install']
+[0.140s] DEBUG:colcon:Parsed command line arguments: Namespace(log_base=None, log_level=None, verb_name='build', build_base='build', install_base='install', merge_install=False, symlink_install=True, test_result_base=None, continue_on_error=False, executor='parallel', parallel_workers=4, event_handlers=None, ignore_user_meta=False, metas=['./colcon.meta'], base_paths=['.'], packages_ignore=None, packages_ignore_regex=None, paths=None, packages_up_to=None, packages_up_to_regex=None, packages_above=None, packages_above_and_dependencies=None, packages_above_depth=None, packages_select_by_dep=None, packages_skip_by_dep=None, packages_skip_up_to=None, packages_select_build_failed=False, packages_skip_build_finished=False, packages_select_test_failures=False, packages_skip_test_passed=False, packages_select=None, packages_skip=None, packages_select_regex=None, packages_skip_regex=None, packages_start=None, packages_end=None, allow_overriding=[], cmake_args=None, cmake_target=None, cmake_target_skip_unavailable=False, cmake_clean_cache=False, cmake_clean_first=False, cmake_force_configure=False, ament_cmake_args=None, catkin_cmake_args=None, catkin_skip_building_tests=False, mixin_files=None, mixin=None, verb_parser=<colcon_mixin.mixin.mixin_argument.MixinArgumentDecorator object at 0x71f80d3c9c10>, verb_extension=<colcon_core.verb.build.BuildVerb object at 0x71f80d3c9880>, main=<bound method BuildVerb.main of <colcon_core.verb.build.BuildVerb object at 0x71f80d3c9880>>, mixin_verb=('build',))
+[0.183s] Level 1:colcon.colcon_core.package_discovery:discover_packages(colcon_meta) check parameters
+[0.183s] Level 1:colcon.colcon_core.package_discovery:discover_packages(recursive) check parameters
+[0.183s] Level 1:colcon.colcon_core.package_discovery:discover_packages(ignore) check parameters
+[0.183s] Level 1:colcon.colcon_core.package_discovery:discover_packages(path) check parameters
+[0.183s] Level 1:colcon.colcon_core.package_discovery:discover_packages(colcon_meta) discover
+[0.183s] Level 1:colcon.colcon_core.package_discovery:discover_packages(recursive) discover
+[0.183s] INFO:colcon.colcon_core.package_discovery:Crawling recursively for packages in '/home/robot/robotws'
+[0.183s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extensions ['ignore', 'ignore_ament_install']
+[0.183s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extension 'ignore'
+[0.183s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extension 'ignore_ament_install'
+[0.183s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extensions ['colcon_pkg']
+[0.183s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extension 'colcon_pkg'
+[0.184s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extensions ['colcon_meta']
+[0.184s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extension 'colcon_meta'
+[0.184s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extensions ['ros']
+[0.184s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extension 'ros'
+[0.209s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extensions ['cmake', 'python']
+[0.209s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extension 'cmake'
+[0.209s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extension 'python'
+[0.209s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extensions ['python_setup_py']
+[0.209s] Level 1:colcon.colcon_core.package_identification:_identify(.) by extension 'python_setup_py'
+[0.209s] Level 1:colcon.colcon_core.package_identification:_identify(build) by extensions ['ignore', 'ignore_ament_install']
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(build) by extension 'ignore'
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(build) ignored
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extensions ['ignore', 'ignore_ament_install']
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extension 'ignore'
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extension 'ignore_ament_install'
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extensions ['colcon_pkg']
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extension 'colcon_pkg'
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extensions ['colcon_meta']
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extension 'colcon_meta'
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extensions ['ros']
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extension 'ros'
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extensions ['cmake', 'python']
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extension 'cmake'
+[0.210s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extension 'python'
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extensions ['python_setup_py']
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data) by extension 'python_setup_py'
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extensions ['ignore', 'ignore_ament_install']
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extension 'ignore'
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extension 'ignore_ament_install'
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extensions ['colcon_pkg']
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extension 'colcon_pkg'
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extensions ['colcon_meta']
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extension 'colcon_meta'
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extensions ['ros']
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extension 'ros'
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extensions ['cmake', 'python']
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extension 'cmake'
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extension 'python'
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extensions ['python_setup_py']
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1) by extension 'python_setup_py'
+[0.211s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extensions ['ignore', 'ignore_ament_install']
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extension 'ignore'
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extension 'ignore_ament_install'
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extensions ['colcon_pkg']
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extension 'colcon_pkg'
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extensions ['colcon_meta']
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extension 'colcon_meta'
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extensions ['ros']
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extension 'ros'
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extensions ['cmake', 'python']
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extension 'cmake'
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extension 'python'
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extensions ['python_setup_py']
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_cooked) by extension 'python_setup_py'
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extensions ['ignore', 'ignore_ament_install']
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extension 'ignore'
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extension 'ignore_ament_install'
+[0.212s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extensions ['colcon_pkg']
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extension 'colcon_pkg'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extensions ['colcon_meta']
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extension 'colcon_meta'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extensions ['ros']
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extension 'ros'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extensions ['cmake', 'python']
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extension 'cmake'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extension 'python'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extensions ['python_setup_py']
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerkier) by extension 'python_setup_py'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extensions ['ignore', 'ignore_ament_install']
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extension 'ignore'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extension 'ignore_ament_install'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extensions ['colcon_pkg']
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extension 'colcon_pkg'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extensions ['colcon_meta']
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extension 'colcon_meta'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extensions ['ros']
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extension 'ros'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extensions ['cmake', 'python']
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extension 'cmake'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extension 'python'
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extensions ['python_setup_py']
+[0.213s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_jerky) by extension 'python_setup_py'
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extensions ['ignore', 'ignore_ament_install']
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extension 'ignore'
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extension 'ignore_ament_install'
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extensions ['colcon_pkg']
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extension 'colcon_pkg'
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extensions ['colcon_meta']
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extension 'colcon_meta'
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extensions ['ros']
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extension 'ros'
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extensions ['cmake', 'python']
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extension 'cmake'
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extension 'python'
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extensions ['python_setup_py']
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test) by extension 'python_setup_py'
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extensions ['ignore', 'ignore_ament_install']
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extension 'ignore'
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extension 'ignore_ament_install'
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extensions ['colcon_pkg']
+[0.214s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extension 'colcon_pkg'
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extensions ['colcon_meta']
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extension 'colcon_meta'
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extensions ['ros']
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extension 'ros'
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extensions ['cmake', 'python']
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extension 'cmake'
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extension 'python'
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extensions ['python_setup_py']
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals1_test2) by extension 'python_setup_py'
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extensions ['ignore', 'ignore_ament_install']
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extension 'ignore'
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extension 'ignore_ament_install'
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extensions ['colcon_pkg']
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extension 'colcon_pkg'
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extensions ['colcon_meta']
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extension 'colcon_meta'
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extensions ['ros']
+[0.215s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extension 'ros'
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extensions ['cmake', 'python']
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extension 'cmake'
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extension 'python'
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extensions ['python_setup_py']
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_collision) by extension 'python_setup_py'
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extensions ['ignore', 'ignore_ament_install']
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extension 'ignore'
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extension 'ignore_ament_install'
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extensions ['colcon_pkg']
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extension 'colcon_pkg'
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extensions ['colcon_meta']
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extension 'colcon_meta'
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extensions ['ros']
+[0.216s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extension 'ros'
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extensions ['cmake', 'python']
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extension 'cmake'
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extension 'python'
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extensions ['python_setup_py']
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_gravity) by extension 'python_setup_py'
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extensions ['ignore', 'ignore_ament_install']
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extension 'ignore'
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extension 'ignore_ament_install'
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extensions ['colcon_pkg']
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extension 'colcon_pkg'
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extensions ['colcon_meta']
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extension 'colcon_meta'
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extensions ['ros']
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extension 'ros'
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extensions ['cmake', 'python']
+[0.217s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extension 'cmake'
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extension 'python'
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extensions ['python_setup_py']
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/goals2_point) by extension 'python_setup_py'
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extensions ['ignore', 'ignore_ament_install']
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extension 'ignore'
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extension 'ignore_ament_install'
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extensions ['colcon_pkg']
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extension 'colcon_pkg'
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extensions ['colcon_meta']
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extension 'colcon_meta'
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extensions ['ros']
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extension 'ros'
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extensions ['cmake', 'python']
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extension 'cmake'
+[0.218s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extension 'python'
+[0.219s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extensions ['python_setup_py']
+[0.219s] Level 1:colcon.colcon_core.package_identification:_identify(data/plots) by extension 'python_setup_py'
+[0.219s] Level 1:colcon.colcon_core.package_identification:_identify(install) by extensions ['ignore', 'ignore_ament_install']
+[0.219s] Level 1:colcon.colcon_core.package_identification:_identify(install) by extension 'ignore'
+[0.219s] Level 1:colcon.colcon_core.package_identification:_identify(install) ignored
+[0.219s] Level 1:colcon.colcon_core.package_identification:_identify(log) by extensions ['ignore', 'ignore_ament_install']
+[0.219s] Level 1:colcon.colcon_core.package_identification:_identify(log) by extension 'ignore'
+[0.219s] Level 1:colcon.colcon_core.package_identification:_identify(log) ignored
+[0.219s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extensions ['ignore', 'ignore_ament_install']
+[0.219s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extension 'ignore'
+[0.219s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extension 'ignore_ament_install'
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extensions ['colcon_pkg']
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extension 'colcon_pkg'
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extensions ['colcon_meta']
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extension 'colcon_meta'
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extensions ['ros']
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extension 'ros'
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extensions ['cmake', 'python']
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extension 'cmake'
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extension 'python'
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extensions ['python_setup_py']
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src) by extension 'python_setup_py'
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src/demo134) by extensions ['ignore', 'ignore_ament_install']
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src/demo134) by extension 'ignore'
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src/demo134) by extension 'ignore_ament_install'
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src/demo134) by extensions ['colcon_pkg']
+[0.220s] Level 1:colcon.colcon_core.package_identification:_identify(src/demo134) by extension 'colcon_pkg'
+[0.221s] Level 1:colcon.colcon_core.package_identification:_identify(src/demo134) by extensions ['colcon_meta']
+[0.221s] Level 1:colcon.colcon_core.package_identification:_identify(src/demo134) by extension 'colcon_meta'
+[0.221s] Level 1:colcon.colcon_core.package_identification:_identify(src/demo134) by extensions ['ros']
+[0.221s] Level 1:colcon.colcon_core.package_identification:_identify(src/demo134) by extension 'ros'
+[0.224s] DEBUG:colcon.colcon_core.package_identification:Package 'src/demo134' with type 'ros.ament_python' and name 'demo134'
+[0.224s] Level 1:colcon.colcon_core.package_identification:_identify(src/detectors) by extensions ['ignore', 'ignore_ament_install']
+[0.224s] Level 1:colcon.colcon_core.package_identification:_identify(src/detectors) by extension 'ignore'
+[0.224s] Level 1:colcon.colcon_core.package_identification:_identify(src/detectors) by extension 'ignore_ament_install'
+[0.224s] Level 1:colcon.colcon_core.package_identification:_identify(src/detectors) by extensions ['colcon_pkg']
+[0.224s] Level 1:colcon.colcon_core.package_identification:_identify(src/detectors) by extension 'colcon_pkg'
+[0.224s] Level 1:colcon.colcon_core.package_identification:_identify(src/detectors) by extensions ['colcon_meta']
+[0.224s] Level 1:colcon.colcon_core.package_identification:_identify(src/detectors) by extension 'colcon_meta'
+[0.225s] Level 1:colcon.colcon_core.package_identification:_identify(src/detectors) by extensions ['ros']
+[0.225s] Level 1:colcon.colcon_core.package_identification:_identify(src/detectors) by extension 'ros'
+[0.226s] DEBUG:colcon.colcon_core.package_identification:Package 'src/detectors' with type 'ros.ament_python' and name 'detectors'
+[0.226s] Level 1:colcon.colcon_core.package_identification:_identify(src/hebiros) by extensions ['ignore', 'ignore_ament_install']
+[0.226s] Level 1:colcon.colcon_core.package_identification:_identify(src/hebiros) by extension 'ignore'
+[0.226s] Level 1:colcon.colcon_core.package_identification:_identify(src/hebiros) by extension 'ignore_ament_install'
+[0.226s] Level 1:colcon.colcon_core.package_identification:_identify(src/hebiros) by extensions ['colcon_pkg']
+[0.226s] Level 1:colcon.colcon_core.package_identification:_identify(src/hebiros) by extension 'colcon_pkg'
+[0.226s] Level 1:colcon.colcon_core.package_identification:_identify(src/hebiros) by extensions ['colcon_meta']
+[0.226s] Level 1:colcon.colcon_core.package_identification:_identify(src/hebiros) by extension 'colcon_meta'
+[0.226s] Level 1:colcon.colcon_core.package_identification:_identify(src/hebiros) by extensions ['ros']
+[0.226s] Level 1:colcon.colcon_core.package_identification:_identify(src/hebiros) by extension 'ros'
+[0.227s] DEBUG:colcon.colcon_core.package_identification:Package 'src/hebiros' with type 'ros.ament_python' and name 'hebiros'
+[0.227s] Level 1:colcon.colcon_core.package_identification:_identify(src/threedof) by extensions ['ignore', 'ignore_ament_install']
+[0.227s] Level 1:colcon.colcon_core.package_identification:_identify(src/threedof) by extension 'ignore'
+[0.228s] Level 1:colcon.colcon_core.package_identification:_identify(src/threedof) by extension 'ignore_ament_install'
+[0.228s] Level 1:colcon.colcon_core.package_identification:_identify(src/threedof) by extensions ['colcon_pkg']
+[0.228s] Level 1:colcon.colcon_core.package_identification:_identify(src/threedof) by extension 'colcon_pkg'
+[0.228s] Level 1:colcon.colcon_core.package_identification:_identify(src/threedof) by extensions ['colcon_meta']
+[0.228s] Level 1:colcon.colcon_core.package_identification:_identify(src/threedof) by extension 'colcon_meta'
+[0.228s] Level 1:colcon.colcon_core.package_identification:_identify(src/threedof) by extensions ['ros']
+[0.228s] Level 1:colcon.colcon_core.package_identification:_identify(src/threedof) by extension 'ros'
+[0.229s] DEBUG:colcon.colcon_core.package_identification:Package 'src/threedof' with type 'ros.ament_python' and name 'threedof'
+[0.229s] Level 1:colcon.colcon_core.package_identification:_identify(src/usb_cam) by extensions ['ignore', 'ignore_ament_install']
+[0.229s] Level 1:colcon.colcon_core.package_identification:_identify(src/usb_cam) by extension 'ignore'
+[0.229s] Level 1:colcon.colcon_core.package_identification:_identify(src/usb_cam) by extension 'ignore_ament_install'
+[0.229s] Level 1:colcon.colcon_core.package_identification:_identify(src/usb_cam) by extensions ['colcon_pkg']
+[0.229s] Level 1:colcon.colcon_core.package_identification:_identify(src/usb_cam) by extension 'colcon_pkg'
+[0.229s] Level 1:colcon.colcon_core.package_identification:_identify(src/usb_cam) by extensions ['colcon_meta']
+[0.229s] Level 1:colcon.colcon_core.package_identification:_identify(src/usb_cam) by extension 'colcon_meta'
+[0.229s] Level 1:colcon.colcon_core.package_identification:_identify(src/usb_cam) by extensions ['ros']
+[0.229s] Level 1:colcon.colcon_core.package_identification:_identify(src/usb_cam) by extension 'ros'
+[0.231s] DEBUG:colcon.colcon_core.package_identification:Package 'src/usb_cam' with type 'ros.ament_cmake' and name 'usb_cam'
+[0.231s] Level 1:colcon.colcon_core.package_discovery:discover_packages(recursive) using defaults
+[0.232s] Level 1:colcon.colcon_core.package_discovery:discover_packages(ignore) discover
+[0.232s] Level 1:colcon.colcon_core.package_discovery:discover_packages(ignore) using defaults
+[0.232s] Level 1:colcon.colcon_core.package_discovery:discover_packages(path) discover
+[0.232s] Level 1:colcon.colcon_core.package_discovery:discover_packages(path) using defaults
+[0.254s] Level 1:colcon.colcon_core.package_discovery:discover_packages(prefix_path) check parameters
+[0.254s] Level 1:colcon.colcon_core.package_discovery:discover_packages(prefix_path) discover
+[0.256s] DEBUG:colcon.colcon_installed_package_information.package_discovery:Found 5 installed packages in /home/robot/robotws/install
+[0.258s] DEBUG:colcon.colcon_installed_package_information.package_discovery:Found 446 installed packages in /opt/ros/jazzy
+[0.260s] Level 1:colcon.colcon_core.package_discovery:discover_packages(prefix_path) using defaults
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'demo134' build argument 'cmake_args' from command line to 'None'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'demo134' build argument 'cmake_target' from command line to 'None'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'demo134' build argument 'cmake_target_skip_unavailable' from command line to 'False'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'demo134' build argument 'cmake_clean_cache' from command line to 'False'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'demo134' build argument 'cmake_clean_first' from command line to 'False'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'demo134' build argument 'cmake_force_configure' from command line to 'False'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'demo134' build argument 'ament_cmake_args' from command line to 'None'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'demo134' build argument 'catkin_cmake_args' from command line to 'None'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'demo134' build argument 'catkin_skip_building_tests' from command line to 'False'
+[0.336s] DEBUG:colcon.colcon_core.verb:Building package 'demo134' with the following arguments: {'ament_cmake_args': None, 'build_base': '/home/robot/robotws/build/demo134', 'catkin_cmake_args': None, 'catkin_skip_building_tests': False, 'cmake_args': None, 'cmake_clean_cache': False, 'cmake_clean_first': False, 'cmake_force_configure': False, 'cmake_target': None, 'cmake_target_skip_unavailable': False, 'install_base': '/home/robot/robotws/install/demo134', 'merge_install': False, 'path': '/home/robot/robotws/src/demo134', 'symlink_install': True, 'test_result_base': None}
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'hebiros' build argument 'cmake_args' from command line to 'None'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'hebiros' build argument 'cmake_target' from command line to 'None'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'hebiros' build argument 'cmake_target_skip_unavailable' from command line to 'False'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'hebiros' build argument 'cmake_clean_cache' from command line to 'False'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'hebiros' build argument 'cmake_clean_first' from command line to 'False'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'hebiros' build argument 'cmake_force_configure' from command line to 'False'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'hebiros' build argument 'ament_cmake_args' from command line to 'None'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'hebiros' build argument 'catkin_cmake_args' from command line to 'None'
+[0.336s] Level 5:colcon.colcon_core.verb:set package 'hebiros' build argument 'catkin_skip_building_tests' from command line to 'False'
+[0.336s] DEBUG:colcon.colcon_core.verb:Building package 'hebiros' with the following arguments: {'ament_cmake_args': None, 'build_base': '/home/robot/robotws/build/hebiros', 'catkin_cmake_args': None, 'catkin_skip_building_tests': False, 'cmake_args': None, 'cmake_clean_cache': False, 'cmake_clean_first': False, 'cmake_force_configure': False, 'cmake_target': None, 'cmake_target_skip_unavailable': False, 'install_base': '/home/robot/robotws/install/hebiros', 'merge_install': False, 'path': '/home/robot/robotws/src/hebiros', 'symlink_install': True, 'test_result_base': None}
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'threedof' build argument 'cmake_args' from command line to 'None'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'threedof' build argument 'cmake_target' from command line to 'None'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'threedof' build argument 'cmake_target_skip_unavailable' from command line to 'False'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'threedof' build argument 'cmake_clean_cache' from command line to 'False'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'threedof' build argument 'cmake_clean_first' from command line to 'False'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'threedof' build argument 'cmake_force_configure' from command line to 'False'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'threedof' build argument 'ament_cmake_args' from command line to 'None'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'threedof' build argument 'catkin_cmake_args' from command line to 'None'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'threedof' build argument 'catkin_skip_building_tests' from command line to 'False'
+[0.337s] DEBUG:colcon.colcon_core.verb:Building package 'threedof' with the following arguments: {'ament_cmake_args': None, 'build_base': '/home/robot/robotws/build/threedof', 'catkin_cmake_args': None, 'catkin_skip_building_tests': False, 'cmake_args': None, 'cmake_clean_cache': False, 'cmake_clean_first': False, 'cmake_force_configure': False, 'cmake_target': None, 'cmake_target_skip_unavailable': False, 'install_base': '/home/robot/robotws/install/threedof', 'merge_install': False, 'path': '/home/robot/robotws/src/threedof', 'symlink_install': True, 'test_result_base': None}
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'usb_cam' build argument 'cmake_args' from command line to 'None'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'usb_cam' build argument 'cmake_target' from command line to 'None'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'usb_cam' build argument 'cmake_target_skip_unavailable' from command line to 'False'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'usb_cam' build argument 'cmake_clean_cache' from command line to 'False'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'usb_cam' build argument 'cmake_clean_first' from command line to 'False'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'usb_cam' build argument 'cmake_force_configure' from command line to 'False'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'usb_cam' build argument 'ament_cmake_args' from command line to 'None'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'usb_cam' build argument 'catkin_cmake_args' from command line to 'None'
+[0.337s] Level 5:colcon.colcon_core.verb:set package 'usb_cam' build argument 'catkin_skip_building_tests' from command line to 'False'
+[0.337s] DEBUG:colcon.colcon_core.verb:Building package 'usb_cam' with the following arguments: {'ament_cmake_args': None, 'build_base': '/home/robot/robotws/build/usb_cam', 'catkin_cmake_args': None, 'catkin_skip_building_tests': False, 'cmake_args': None, 'cmake_clean_cache': False, 'cmake_clean_first': False, 'cmake_force_configure': False, 'cmake_target': None, 'cmake_target_skip_unavailable': False, 'install_base': '/home/robot/robotws/install/usb_cam', 'merge_install': False, 'path': '/home/robot/robotws/src/usb_cam', 'symlink_install': True, 'test_result_base': None}
+[0.338s] Level 5:colcon.colcon_core.verb:set package 'detectors' build argument 'cmake_args' from command line to 'None'
+[0.338s] Level 5:colcon.colcon_core.verb:set package 'detectors' build argument 'cmake_target' from command line to 'None'
+[0.338s] Level 5:colcon.colcon_core.verb:set package 'detectors' build argument 'cmake_target_skip_unavailable' from command line to 'False'
+[0.338s] Level 5:colcon.colcon_core.verb:set package 'detectors' build argument 'cmake_clean_cache' from command line to 'False'
+[0.338s] Level 5:colcon.colcon_core.verb:set package 'detectors' build argument 'cmake_clean_first' from command line to 'False'
+[0.338s] Level 5:colcon.colcon_core.verb:set package 'detectors' build argument 'cmake_force_configure' from command line to 'False'
+[0.338s] Level 5:colcon.colcon_core.verb:set package 'detectors' build argument 'ament_cmake_args' from command line to 'None'
+[0.338s] Level 5:colcon.colcon_core.verb:set package 'detectors' build argument 'catkin_cmake_args' from command line to 'None'
+[0.338s] Level 5:colcon.colcon_core.verb:set package 'detectors' build argument 'catkin_skip_building_tests' from command line to 'False'
+[0.338s] DEBUG:colcon.colcon_core.verb:Building package 'detectors' with the following arguments: {'ament_cmake_args': None, 'build_base': '/home/robot/robotws/build/detectors', 'catkin_cmake_args': None, 'catkin_skip_building_tests': False, 'cmake_args': None, 'cmake_clean_cache': False, 'cmake_clean_first': False, 'cmake_force_configure': False, 'cmake_target': None, 'cmake_target_skip_unavailable': False, 'install_base': '/home/robot/robotws/install/detectors', 'merge_install': False, 'path': '/home/robot/robotws/src/detectors', 'symlink_install': True, 'test_result_base': None}
+[0.338s] INFO:colcon.colcon_core.executor:Executing jobs using 'parallel' executor
+[0.339s] DEBUG:colcon.colcon_parallel_executor.executor.parallel:run_until_complete
+[0.339s] INFO:colcon.colcon_ros.task.ament_cmake.build:Building ROS package in '/home/robot/robotws/src/usb_cam' with build type 'ament_cmake'
+[0.339s] INFO:colcon.colcon_cmake.task.cmake.build:Building CMake package in '/home/robot/robotws/src/usb_cam'
+[0.342s] INFO:colcon.colcon_core.plugin_system:Skipping extension 'colcon_core.shell.bat': Not used on non-Windows systems
+[0.342s] INFO:colcon.colcon_core.shell:Skip shell extension 'powershell' for command environment: Not usable outside of PowerShell
+[0.342s] DEBUG:colcon.colcon_core.shell:Skip shell extension 'dsv' for command environment
+[0.346s] INFO:colcon.colcon_ros.task.ament_python.build:Building ROS package in '/home/robot/robotws/src/demo134' with build type 'ament_python'
+[0.347s] Level 1:colcon.colcon_core.shell:create_environment_hook('demo134', 'ament_prefix_path')
+[0.347s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/demo134/share/demo134/hook/ament_prefix_path.ps1'
+[0.348s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/demo134/share/demo134/hook/ament_prefix_path.dsv'
+[0.348s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/demo134/share/demo134/hook/ament_prefix_path.sh'
+[0.349s] INFO:colcon.colcon_core.shell:Skip shell extension 'powershell' for command environment: Not usable outside of PowerShell
+[0.349s] DEBUG:colcon.colcon_core.shell:Skip shell extension 'dsv' for command environment
+[0.355s] INFO:colcon.colcon_ros.task.ament_python.build:Building ROS package in '/home/robot/robotws/src/hebiros' with build type 'ament_python'
+[0.355s] Level 1:colcon.colcon_core.shell:create_environment_hook('hebiros', 'ament_prefix_path')
+[0.355s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/hebiros/share/hebiros/hook/ament_prefix_path.ps1'
+[0.356s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/hebiros/share/hebiros/hook/ament_prefix_path.dsv'
+[0.356s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/hebiros/share/hebiros/hook/ament_prefix_path.sh'
+[0.357s] INFO:colcon.colcon_core.shell:Skip shell extension 'powershell' for command environment: Not usable outside of PowerShell
+[0.357s] DEBUG:colcon.colcon_core.shell:Skip shell extension 'dsv' for command environment
+[0.363s] INFO:colcon.colcon_ros.task.ament_python.build:Building ROS package in '/home/robot/robotws/src/threedof' with build type 'ament_python'
+[0.363s] Level 1:colcon.colcon_core.shell:create_environment_hook('threedof', 'ament_prefix_path')
+[0.363s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/threedof/share/threedof/hook/ament_prefix_path.ps1'
+[0.364s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/threedof/share/threedof/hook/ament_prefix_path.dsv'
+[0.364s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/threedof/share/threedof/hook/ament_prefix_path.sh'
+[0.365s] INFO:colcon.colcon_core.shell:Skip shell extension 'powershell' for command environment: Not usable outside of PowerShell
+[0.365s] DEBUG:colcon.colcon_core.shell:Skip shell extension 'dsv' for command environment
+[0.377s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoking command in '/home/robot/robotws/build/usb_cam': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/home/robot/robotws/install/detectors:/home/robot/robotws/install/threedof:/home/robot/robotws/install/hebiros:/home/robot/robotws/install/demo134:/opt/ros/jazzy DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --build /home/robot/robotws/build/usb_cam -- -j4 -l4
+[0.751s] INFO:colcon.colcon_core.task.python.build:Building Python package in '/home/robot/robotws/src/demo134'
+[0.751s] INFO:colcon.colcon_core.shell:Skip shell extension 'powershell' for command environment: Not usable outside of PowerShell
+[0.751s] DEBUG:colcon.colcon_core.shell:Skip shell extension 'dsv' for command environment
+[1.067s] INFO:colcon.colcon_core.task.python.build:Building Python package in '/home/robot/robotws/src/hebiros'
+[1.067s] INFO:colcon.colcon_core.shell:Skip shell extension 'powershell' for command environment: Not usable outside of PowerShell
+[1.067s] DEBUG:colcon.colcon_core.shell:Skip shell extension 'dsv' for command environment
+[1.075s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoked command in '/home/robot/robotws/build/usb_cam' returned '0': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/home/robot/robotws/install/detectors:/home/robot/robotws/install/threedof:/home/robot/robotws/install/hebiros:/home/robot/robotws/install/demo134:/opt/ros/jazzy DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --build /home/robot/robotws/build/usb_cam -- -j4 -l4
+[1.086s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoking command in '/home/robot/robotws/build/usb_cam': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/home/robot/robotws/install/detectors:/home/robot/robotws/install/threedof:/home/robot/robotws/install/hebiros:/home/robot/robotws/install/demo134:/opt/ros/jazzy DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --install /home/robot/robotws/build/usb_cam
+[1.402s] INFO:colcon.colcon_core.task.python.build:Building Python package in '/home/robot/robotws/src/threedof'
+[1.403s] INFO:colcon.colcon_core.shell:Skip shell extension 'powershell' for command environment: Not usable outside of PowerShell
+[1.403s] DEBUG:colcon.colcon_core.shell:Skip shell extension 'dsv' for command environment
+[1.423s] Level 1:colcon.colcon_core.environment:create_environment_scripts_only(usb_cam)
+[1.433s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam' for CMake module files
+[1.439s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoked command in '/home/robot/robotws/build/usb_cam' returned '0': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/home/robot/robotws/install/detectors:/home/robot/robotws/install/threedof:/home/robot/robotws/install/hebiros:/home/robot/robotws/install/demo134:/opt/ros/jazzy DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --install /home/robot/robotws/build/usb_cam
+[1.439s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam' for CMake config files
+[1.440s] Level 1:colcon.colcon_core.shell:create_environment_hook('usb_cam', 'cmake_prefix_path')
+[1.440s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/cmake_prefix_path.ps1'
+[1.441s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/cmake_prefix_path.dsv'
+[1.441s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/cmake_prefix_path.sh'
+[1.449s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam/lib'
+[1.449s] Level 1:colcon.colcon_core.shell:create_environment_hook('usb_cam', 'ld_library_path_lib')
+[1.449s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/ld_library_path_lib.ps1'
+[1.450s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/ld_library_path_lib.dsv'
+[1.450s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/ld_library_path_lib.sh'
+[1.451s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam/bin'
+[1.451s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam/lib/pkgconfig/usb_cam.pc'
+[1.454s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam/lib/python3.12/site-packages'
+[1.455s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam/bin'
+[1.456s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/usb_cam/share/usb_cam/package.ps1'
+[1.457s] INFO:colcon.colcon_core.shell:Creating package descriptor '/home/robot/robotws/install/usb_cam/share/usb_cam/package.dsv'
+[1.460s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/usb_cam/share/usb_cam/package.sh'
+[1.461s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/usb_cam/share/usb_cam/package.bash'
+[1.462s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/usb_cam/share/usb_cam/package.zsh'
+[1.463s] Level 1:colcon.colcon_core.environment:create_file_with_runtime_dependencies(/home/robot/robotws/install/usb_cam/share/colcon-core/packages/usb_cam)
+[1.467s] Level 1:colcon.colcon_core.environment:create_environment_scripts_only(usb_cam)
+[1.467s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam' for CMake module files
+[1.468s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam' for CMake config files
+[1.468s] Level 1:colcon.colcon_core.shell:create_environment_hook('usb_cam', 'cmake_prefix_path')
+[1.469s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/cmake_prefix_path.ps1'
+[1.472s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/cmake_prefix_path.dsv'
+[1.473s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/cmake_prefix_path.sh'
+[1.474s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam/lib'
+[1.474s] Level 1:colcon.colcon_core.shell:create_environment_hook('usb_cam', 'ld_library_path_lib')
+[1.474s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/ld_library_path_lib.ps1'
+[1.474s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/ld_library_path_lib.dsv'
+[1.475s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/usb_cam/share/usb_cam/hook/ld_library_path_lib.sh'
+[1.478s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam/bin'
+[1.479s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam/lib/pkgconfig/usb_cam.pc'
+[1.479s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam/lib/python3.12/site-packages'
+[1.479s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/usb_cam/bin'
+[1.480s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/usb_cam/share/usb_cam/package.ps1'
+[1.481s] INFO:colcon.colcon_core.shell:Creating package descriptor '/home/robot/robotws/install/usb_cam/share/usb_cam/package.dsv'
+[1.484s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/usb_cam/share/usb_cam/package.sh'
+[1.485s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/usb_cam/share/usb_cam/package.bash'
+[1.486s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/usb_cam/share/usb_cam/package.zsh'
+[1.486s] Level 1:colcon.colcon_core.environment:create_file_with_runtime_dependencies(/home/robot/robotws/install/usb_cam/share/colcon-core/packages/usb_cam)
+[1.487s] INFO:colcon.colcon_ros.task.ament_python.build:Building ROS package in '/home/robot/robotws/src/detectors' with build type 'ament_python'
+[1.487s] Level 1:colcon.colcon_core.shell:create_environment_hook('detectors', 'ament_prefix_path')
+[1.487s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/detectors/share/detectors/hook/ament_prefix_path.ps1'
+[1.488s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/detectors/share/detectors/hook/ament_prefix_path.dsv'
+[1.488s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/detectors/share/detectors/hook/ament_prefix_path.sh'
+[1.489s] INFO:colcon.colcon_core.shell:Skip shell extension 'powershell' for command environment: Not usable outside of PowerShell
+[1.489s] DEBUG:colcon.colcon_core.shell:Skip shell extension 'dsv' for command environment
+[2.212s] INFO:colcon.colcon_core.task.python.build:Building Python package in '/home/robot/robotws/src/detectors'
+[2.213s] INFO:colcon.colcon_core.shell:Skip shell extension 'powershell' for command environment: Not usable outside of PowerShell
+[2.213s] DEBUG:colcon.colcon_core.shell:Skip shell extension 'dsv' for command environment
+[3.143s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoking command in '/home/robot/robotws/build/threedof': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/threedof/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/threedof/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/threedof/build --no-deps symlink_data
+[3.150s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoking command in '/home/robot/robotws/build/hebiros': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/hebiros/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/hebiros/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/hebiros/build --no-deps symlink_data
+[3.785s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoking command in '/home/robot/robotws/build/demo134': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/demo134/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/demo134/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/demo134/build --no-deps symlink_data
+[4.687s] Level 1:colcon.colcon_core.shell:create_environment_hook('threedof', 'pythonpath_develop')
+[4.688s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/build/threedof/share/threedof/hook/pythonpath_develop.ps1'
+[4.689s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/build/threedof/share/threedof/hook/pythonpath_develop.dsv'
+[4.690s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/build/threedof/share/threedof/hook/pythonpath_develop.sh'
+[4.691s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoked command in '/home/robot/robotws/build/threedof' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/threedof/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/threedof/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/threedof/build --no-deps symlink_data
+[4.693s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/threedof' for CMake module files
+[4.694s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/threedof' for CMake config files
+[4.695s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/threedof/lib'
+[4.697s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/threedof/bin'
+[4.698s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/threedof/lib/pkgconfig/threedof.pc'
+[4.698s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/threedof/lib/python3.12/site-packages'
+[4.698s] Level 1:colcon.colcon_core.shell:create_environment_hook('threedof', 'pythonpath')
+[4.699s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/threedof/share/threedof/hook/pythonpath.ps1'
+[4.702s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/threedof/share/threedof/hook/pythonpath.dsv'
+[4.703s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/threedof/share/threedof/hook/pythonpath.sh'
+[4.705s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/threedof/bin'
+[4.705s] Level 1:colcon.colcon_core.environment:create_environment_scripts_only(threedof)
+[4.705s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/threedof/share/threedof/package.ps1'
+[4.708s] INFO:colcon.colcon_core.shell:Creating package descriptor '/home/robot/robotws/install/threedof/share/threedof/package.dsv'
+[4.709s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/threedof/share/threedof/package.sh'
+[4.710s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/threedof/share/threedof/package.bash'
+[4.710s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/threedof/share/threedof/package.zsh'
+[4.712s] Level 1:colcon.colcon_core.environment:create_file_with_runtime_dependencies(/home/robot/robotws/install/threedof/share/colcon-core/packages/threedof)
+[4.816s] Level 1:colcon.colcon_core.shell:create_environment_hook('hebiros', 'pythonpath_develop')
+[4.817s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/build/hebiros/share/hebiros/hook/pythonpath_develop.ps1'
+[4.817s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoked command in '/home/robot/robotws/build/hebiros' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/hebiros/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/hebiros/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/hebiros/build --no-deps symlink_data
+[4.818s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/build/hebiros/share/hebiros/hook/pythonpath_develop.dsv'
+[4.819s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/build/hebiros/share/hebiros/hook/pythonpath_develop.sh'
+[4.820s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/hebiros' for CMake module files
+[4.821s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/hebiros' for CMake config files
+[4.822s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/hebiros/lib'
+[4.822s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/hebiros/bin'
+[4.822s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/hebiros/lib/pkgconfig/hebiros.pc'
+[4.822s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/hebiros/lib/python3.12/site-packages'
+[4.823s] Level 1:colcon.colcon_core.shell:create_environment_hook('hebiros', 'pythonpath')
+[4.823s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/hebiros/share/hebiros/hook/pythonpath.ps1'
+[4.824s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/hebiros/share/hebiros/hook/pythonpath.dsv'
+[4.825s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/hebiros/share/hebiros/hook/pythonpath.sh'
+[4.826s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/hebiros/bin'
+[4.827s] Level 1:colcon.colcon_core.environment:create_environment_scripts_only(hebiros)
+[4.827s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/hebiros/share/hebiros/package.ps1'
+[4.828s] INFO:colcon.colcon_core.shell:Creating package descriptor '/home/robot/robotws/install/hebiros/share/hebiros/package.dsv'
+[4.830s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/hebiros/share/hebiros/package.sh'
+[4.831s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/hebiros/share/hebiros/package.bash'
+[4.831s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/hebiros/share/hebiros/package.zsh'
+[4.832s] Level 1:colcon.colcon_core.environment:create_file_with_runtime_dependencies(/home/robot/robotws/install/hebiros/share/colcon-core/packages/hebiros)
+[4.853s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoking command in '/home/robot/robotws/build/detectors': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/detectors/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/detectors/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/detectors/build --no-deps symlink_data
+[5.742s] Level 1:colcon.colcon_core.shell:create_environment_hook('demo134', 'pythonpath_develop')
+[5.742s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/build/demo134/share/demo134/hook/pythonpath_develop.ps1'
+[5.743s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoked command in '/home/robot/robotws/build/demo134' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/demo134/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/demo134/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/demo134/build --no-deps symlink_data
+[5.743s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/build/demo134/share/demo134/hook/pythonpath_develop.dsv'
+[5.744s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/build/demo134/share/demo134/hook/pythonpath_develop.sh'
+[5.744s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/demo134' for CMake module files
+[5.745s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/demo134' for CMake config files
+[5.746s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/demo134/lib'
+[5.746s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/demo134/bin'
+[5.746s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/demo134/lib/pkgconfig/demo134.pc'
+[5.746s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/demo134/lib/python3.12/site-packages'
+[5.746s] Level 1:colcon.colcon_core.shell:create_environment_hook('demo134', 'pythonpath')
+[5.747s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/demo134/share/demo134/hook/pythonpath.ps1'
+[5.747s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/demo134/share/demo134/hook/pythonpath.dsv'
+[5.747s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/demo134/share/demo134/hook/pythonpath.sh'
+[5.748s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/demo134/bin'
+[5.748s] Level 1:colcon.colcon_core.environment:create_environment_scripts_only(demo134)
+[5.748s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/demo134/share/demo134/package.ps1'
+[5.749s] INFO:colcon.colcon_core.shell:Creating package descriptor '/home/robot/robotws/install/demo134/share/demo134/package.dsv'
+[5.750s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/demo134/share/demo134/package.sh'
+[5.750s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/demo134/share/demo134/package.bash'
+[5.751s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/demo134/share/demo134/package.zsh'
+[5.751s] Level 1:colcon.colcon_core.environment:create_file_with_runtime_dependencies(/home/robot/robotws/install/demo134/share/colcon-core/packages/demo134)
+[6.188s] Level 1:colcon.colcon_core.shell:create_environment_hook('detectors', 'pythonpath_develop')
+[6.188s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/build/detectors/share/detectors/hook/pythonpath_develop.ps1'
+[6.188s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoked command in '/home/robot/robotws/build/detectors' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/detectors/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/detectors/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/detectors/build --no-deps symlink_data
+[6.189s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/build/detectors/share/detectors/hook/pythonpath_develop.dsv'
+[6.189s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/build/detectors/share/detectors/hook/pythonpath_develop.sh'
+[6.190s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/detectors' for CMake module files
+[6.191s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/detectors' for CMake config files
+[6.191s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/detectors/lib'
+[6.191s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/detectors/bin'
+[6.192s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/detectors/lib/pkgconfig/detectors.pc'
+[6.192s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/detectors/lib/python3.12/site-packages'
+[6.192s] Level 1:colcon.colcon_core.shell:create_environment_hook('detectors', 'pythonpath')
+[6.192s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/detectors/share/detectors/hook/pythonpath.ps1'
+[6.193s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/robot/robotws/install/detectors/share/detectors/hook/pythonpath.dsv'
+[6.193s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/robot/robotws/install/detectors/share/detectors/hook/pythonpath.sh'
+[6.194s] Level 1:colcon.colcon_core.environment:checking '/home/robot/robotws/install/detectors/bin'
+[6.194s] Level 1:colcon.colcon_core.environment:create_environment_scripts_only(detectors)
+[6.194s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/detectors/share/detectors/package.ps1'
+[6.195s] INFO:colcon.colcon_core.shell:Creating package descriptor '/home/robot/robotws/install/detectors/share/detectors/package.dsv'
+[6.195s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/detectors/share/detectors/package.sh'
+[6.195s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/detectors/share/detectors/package.bash'
+[6.196s] INFO:colcon.colcon_core.shell:Creating package script '/home/robot/robotws/install/detectors/share/detectors/package.zsh'
+[6.196s] Level 1:colcon.colcon_core.environment:create_file_with_runtime_dependencies(/home/robot/robotws/install/detectors/share/colcon-core/packages/detectors)
+[6.196s] DEBUG:colcon.colcon_parallel_executor.executor.parallel:closing loop
+[6.197s] DEBUG:colcon.colcon_parallel_executor.executor.parallel:loop closed
+[6.197s] DEBUG:colcon.colcon_parallel_executor.executor.parallel:run_until_complete finished with '0'
+[6.197s] DEBUG:colcon.colcon_core.event_reactor:joining thread
+[6.203s] INFO:colcon.colcon_core.plugin_system:Skipping extension 'colcon_notification.desktop_notification.notify_send': Could not find 'notify-send'
+[6.203s] INFO:colcon.colcon_core.plugin_system:Skipping extension 'colcon_notification.desktop_notification.terminal_notifier': Not used on non-Darwin systems
+[6.203s] INFO:colcon.colcon_core.plugin_system:Skipping extension 'colcon_notification.desktop_notification.win32': Not used on non-Windows systems
+[6.203s] INFO:colcon.colcon_notification.desktop_notification:Sending desktop notification using 'notify2'
+[6.219s] DEBUG:colcon.colcon_core.event_reactor:joined thread
+[6.219s] INFO:colcon.colcon_core.shell:Creating prefix script '/home/robot/robotws/install/local_setup.ps1'
+[6.220s] INFO:colcon.colcon_core.shell:Creating prefix util module '/home/robot/robotws/install/_local_setup_util_ps1.py'
+[6.222s] INFO:colcon.colcon_core.shell:Creating prefix chain script '/home/robot/robotws/install/setup.ps1'
+[6.224s] INFO:colcon.colcon_core.shell:Creating prefix script '/home/robot/robotws/install/local_setup.sh'
+[6.224s] INFO:colcon.colcon_core.shell:Creating prefix util module '/home/robot/robotws/install/_local_setup_util_sh.py'
+[6.225s] INFO:colcon.colcon_core.shell:Creating prefix chain script '/home/robot/robotws/install/setup.sh'
+[6.226s] INFO:colcon.colcon_core.shell:Creating prefix script '/home/robot/robotws/install/local_setup.bash'
+[6.227s] INFO:colcon.colcon_core.shell:Creating prefix chain script '/home/robot/robotws/install/setup.bash'
+[6.228s] INFO:colcon.colcon_core.shell:Creating prefix script '/home/robot/robotws/install/local_setup.zsh'
+[6.229s] INFO:colcon.colcon_core.shell:Creating prefix chain script '/home/robot/robotws/install/setup.zsh'

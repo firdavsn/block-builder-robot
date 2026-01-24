@@ -1,0 +1,1 @@
+/home/robot/robotws/build/detectors/launch/realsense_aligned.launch.py

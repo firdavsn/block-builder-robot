@@ -1,0 +1,51 @@
+[3.072s] Invoking command in '/home/robot/robotws/build/detectors': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/detectors/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/detectors/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/detectors/build --no-deps symlink_data
+[3.832s] running develop
+[4.269s] running egg_info
+[4.270s] creating detectors.egg-info
+[4.306s] writing detectors.egg-info/PKG-INFO
+[4.306s] writing dependency_links to detectors.egg-info/dependency_links.txt
+[4.307s] writing entry points to detectors.egg-info/entry_points.txt
+[4.307s] writing requirements to detectors.egg-info/requires.txt
+[4.307s] writing top-level names to detectors.egg-info/top_level.txt
+[4.307s] writing manifest file 'detectors.egg-info/SOURCES.txt'
+[4.386s] reading manifest file 'detectors.egg-info/SOURCES.txt'
+[4.387s] writing manifest file 'detectors.egg-info/SOURCES.txt'
+[4.430s] running build_ext
+[4.430s] Creating /home/robot/robotws/install/detectors/lib/python3.12/site-packages/detectors.egg-link (link to .)
+[4.431s] Installing cameracontrol script to /home/robot/robotws/install/detectors/lib/detectors
+[4.431s] Installing depthincenter script to /home/robot/robotws/install/detectors/lib/detectors
+[4.432s] Installing detectaruco script to /home/robot/robotws/install/detectors/lib/detectors
+[4.432s] Installing detector script to /home/robot/robotws/install/detectors/lib/detectors
+[4.432s] Installing facedepth script to /home/robot/robotws/install/detectors/lib/detectors
+[4.432s] Installing facedetector script to /home/robot/robotws/install/detectors/lib/detectors
+[4.432s] Installing hsvtune script to /home/robot/robotws/install/detectors/lib/detectors
+[4.433s] Installing manipulator script to /home/robot/robotws/install/detectors/lib/detectors
+[4.433s] Installing mapping script to /home/robot/robotws/install/detectors/lib/detectors
+[4.433s] Installing writearuco script to /home/robot/robotws/install/detectors/lib/detectors
+[4.433s] 
+[4.434s] Installed /home/robot/robotws/build/detectors
+[4.434s] running symlink_data
+[4.434s] creating /home/robot/robotws/install/detectors/share/ament_index
+[4.435s] creating /home/robot/robotws/install/detectors/share/ament_index/resource_index
+[4.435s] creating /home/robot/robotws/install/detectors/share/ament_index/resource_index/packages
+[4.435s] symbolically linking /home/robot/robotws/build/detectors/resource/detectors -> /home/robot/robotws/install/detectors/share/ament_index/resource_index/packages
+[4.435s] symbolically linking /home/robot/robotws/build/detectors/package.xml -> /home/robot/robotws/install/detectors/share/detectors
+[4.435s] creating /home/robot/robotws/install/detectors/share/detectors/launch
+[4.435s] symbolically linking /home/robot/robotws/build/detectors/launch/facedetector.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.436s] symbolically linking /home/robot/robotws/build/detectors/launch/manipulator.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.436s] symbolically linking /home/robot/robotws/build/detectors/launch/realsense_plain.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.436s] symbolically linking /home/robot/robotws/build/detectors/launch/start_usbcam.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.436s] symbolically linking /home/robot/robotws/build/detectors/launch/view_usbcam_rviz.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.436s] symbolically linking /home/robot/robotws/build/detectors/launch/realsense_aligned.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.436s] symbolically linking /home/robot/robotws/build/detectors/launch/detectaruco.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.436s] symbolically linking /home/robot/robotws/build/detectors/launch/realsense_pointcloud.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.436s] symbolically linking /home/robot/robotws/build/detectors/launch/hsvtune.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.437s] symbolically linking /home/robot/robotws/build/detectors/launch/testmapping.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.437s] symbolically linking /home/robot/robotws/build/detectors/launch/detector.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.437s] symbolically linking /home/robot/robotws/build/detectors/launch/facedepth.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.437s] symbolically linking /home/robot/robotws/build/detectors/launch/view_usbcam_imageview.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.437s] symbolically linking /home/robot/robotws/build/detectors/launch/view_usbcam_showimage.launch.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[4.437s] creating /home/robot/robotws/install/detectors/share/detectors/rviz
+[4.437s] symbolically linking /home/robot/robotws/build/detectors/rviz/viewpointcloud.rviz -> /home/robot/robotws/install/detectors/share/detectors/rviz
+[4.437s] symbolically linking /home/robot/robotws/build/detectors/rviz/viewurdfandimage.rviz -> /home/robot/robotws/install/detectors/share/detectors/rviz
+[4.473s] Invoked command in '/home/robot/robotws/build/detectors' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/detectors/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/detectors/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/detectors/build --no-deps symlink_data

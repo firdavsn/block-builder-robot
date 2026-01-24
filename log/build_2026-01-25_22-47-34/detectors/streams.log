@@ -1,0 +1,29 @@
+[1.755s] Invoking command in '/home/robot/robotws/build/detectors': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/detectors/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/detectors/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/detectors/build --no-deps symlink_data
+[2.520s] running develop
+[3.060s] running egg_info
+[3.111s] writing detectors.egg-info/PKG-INFO
+[3.111s] writing dependency_links to detectors.egg-info/dependency_links.txt
+[3.112s] writing entry points to detectors.egg-info/entry_points.txt
+[3.113s] writing requirements to detectors.egg-info/requires.txt
+[3.113s] writing top-level names to detectors.egg-info/top_level.txt
+[3.217s] reading manifest file 'detectors.egg-info/SOURCES.txt'
+[3.218s] writing manifest file 'detectors.egg-info/SOURCES.txt'
+[3.261s] running build_ext
+[3.261s] Creating /home/robot/robotws/install/detectors/lib/python3.12/site-packages/detectors.egg-link (link to .)
+[3.262s] Installing camera_detector script to /home/robot/robotws/install/detectors/lib/detectors
+[3.262s] Installing cameracontrol script to /home/robot/robotws/install/detectors/lib/detectors
+[3.263s] Installing depthincenter script to /home/robot/robotws/install/detectors/lib/detectors
+[3.263s] Installing detectaruco script to /home/robot/robotws/install/detectors/lib/detectors
+[3.263s] Installing facedepth script to /home/robot/robotws/install/detectors/lib/detectors
+[3.263s] Installing facedetector script to /home/robot/robotws/install/detectors/lib/detectors
+[3.263s] Installing hsvtune script to /home/robot/robotws/install/detectors/lib/detectors
+[3.264s] Installing mapping script to /home/robot/robotws/install/detectors/lib/detectors
+[3.264s] Installing touchtable script to /home/robot/robotws/install/detectors/lib/detectors
+[3.264s] Installing writearuco script to /home/robot/robotws/install/detectors/lib/detectors
+[3.264s] 
+[3.264s] Installed /home/robot/robotws/build/detectors
+[3.265s] running symlink_data
+[3.265s] symbolically linking /home/robot/robotws/build/detectors/launch/manipulator.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[3.265s] symbolically linking /home/robot/robotws/build/detectors/launch/detector.py -> /home/robot/robotws/install/detectors/share/detectors/launch
+[3.265s] error: can't copy '/home/robot/robotws/build/detectors/launch/balldetector.launch.py': doesn't exist or not a regular file
+[3.300s] Invoked command in '/home/robot/robotws/build/detectors' returned '1': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/detectors/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/detectors/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/detectors/build --no-deps symlink_data

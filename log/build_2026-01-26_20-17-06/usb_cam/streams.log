@@ -1,0 +1,59 @@
+[0.037s] Invoking command in '/home/robot/robotws/build/usb_cam': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/home/robot/robotws/install/detectors:/home/robot/robotws/install/threedof:/home/robot/robotws/install/hebiros:/home/robot/robotws/install/demo134:/opt/ros/jazzy DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --build /home/robot/robotws/build/usb_cam -- -j4 -l4
+[0.760s] [ 14%] Built target usb_cam_node_exe
+[0.760s] [ 28%] Built target usb_cam
+[0.760s] [ 42%] Built target gtest_main
+[0.761s] [ 57%] Built target gtest
+[0.762s] [ 71%] Built target usb_cam_node
+[0.762s] [ 85%] Built target test_usb_cam_utils
+[0.762s] [100%] Built target test_pixel_formats
+[1.052s] Invoked command in '/home/robot/robotws/build/usb_cam' returned '0': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/home/robot/robotws/install/detectors:/home/robot/robotws/install/threedof:/home/robot/robotws/install/hebiros:/home/robot/robotws/install/demo134:/opt/ros/jazzy DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --build /home/robot/robotws/build/usb_cam -- -j4 -l4
+[1.063s] Invoking command in '/home/robot/robotws/build/usb_cam': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/home/robot/robotws/install/detectors:/home/robot/robotws/install/threedof:/home/robot/robotws/install/hebiros:/home/robot/robotws/install/demo134:/opt/ros/jazzy DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --install /home/robot/robotws/build/usb_cam
+[1.075s] -- Install configuration: ""
+[1.076s] -- Execute custom install script
+[1.076s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/environment/library_path.sh
+[1.076s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/environment/library_path.dsv
+[1.077s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/lib/usb_cam/usb_cam_node_exe
+[1.077s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/lib/usb_cam/show_image.py
+[1.078s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/lib/libusb_cam.so
+[1.078s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/lib/libusb_cam_node.so
+[1.079s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/constants.hpp
+[1.079s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/conversions.hpp
+[1.079s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/formats/av_pixel_format_helper.hpp
+[1.080s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/formats/m420.hpp
+[1.080s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/formats/mjpeg.hpp
+[1.082s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/formats/mono.hpp
+[1.082s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/formats/pixel_format_base.hpp
+[1.083s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/formats/rgb.hpp
+[1.084s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/formats/utils.hpp
+[1.084s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/formats/uyvy.hpp
+[1.084s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/formats/yuyv.hpp
+[1.085s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/usb_cam.hpp
+[1.086s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/usb_cam_node.hpp
+[1.086s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/include/usb_cam/utils.hpp
+[1.089s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/lib/libusb_cam_node.so
+[1.089s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/launch/__init__.py
+[1.089s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/launch/camera.launch.py
+[1.089s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/launch/camera_config.py
+[1.089s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/config/camera_info.yaml
+[1.090s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/config/params_1.yaml
+[1.090s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/config/params_2.yaml
+[1.094s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/ament_index/resource_index/package_run_dependencies/usb_cam
+[1.094s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/ament_index/resource_index/parent_prefix_path/usb_cam
+[1.094s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/environment/ament_prefix_path.sh
+[1.094s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/environment/ament_prefix_path.dsv
+[1.094s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/environment/path.sh
+[1.095s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/environment/path.dsv
+[1.095s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/local_setup.bash
+[1.095s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/local_setup.sh
+[1.097s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/local_setup.zsh
+[1.097s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/local_setup.dsv
+[1.097s] -- Symlinking: /home/robot/robotws/install/usb_cam/share/usb_cam/package.dsv
+[1.102s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/ament_index/resource_index/packages/usb_cam
+[1.102s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/ament_index/resource_index/rclcpp_components/usb_cam
+[1.102s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/cmake/ament_cmake_export_libraries-extras.cmake
+[1.106s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/cmake/ament_cmake_export_dependencies-extras.cmake
+[1.106s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/cmake/ament_cmake_export_include_directories-extras.cmake
+[1.106s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/cmake/usb_camConfig.cmake
+[1.106s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/cmake/usb_camConfig-version.cmake
+[1.107s] -- Up-to-date symlink: /home/robot/robotws/install/usb_cam/share/usb_cam/package.xml
+[1.112s] Invoked command in '/home/robot/robotws/build/usb_cam' returned '0': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/home/robot/robotws/install/detectors:/home/robot/robotws/install/threedof:/home/robot/robotws/install/hebiros:/home/robot/robotws/install/demo134:/opt/ros/jazzy DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --install /home/robot/robotws/build/usb_cam
