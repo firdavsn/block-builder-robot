@@ -15,7 +15,7 @@
   <joint name="placement" type="fixed">
     <parent link="world"/>
     <child  link="baseplate"/>
-    <origin xyz="0.5965 0 0.0253" rpy="0 0 0"/>			<!-- Middle of base plate in x, bottom in z-->
+    <origin xyz="0.5565 0 0.0253" rpy="0 0 0"/>			<!-- Middle of base plate in x, bottom in z-->
   </joint>
 
   <!-- BASE PLATE: Shift across the base plate to the base motor. --> 
@@ -50,7 +50,7 @@
   <joint name="base" type="continuous">
     <parent link="basemotor"/> <!--Bottom of basemotor-->
     <child  link="lbracket"/> <!--Top of basemotor-->
-    <origin xyz="0 0 0.0451" rpy="0 0 -0.21"/> <!--z: half basemotor thickness-->
+    <origin xyz="0 0 0.0451" rpy="0 0 0"/> <!--z: half basemotor thickness-->
     <axis   xyz="0 0 1"/>
   </joint>
 
@@ -102,7 +102,7 @@
   <joint name="shoulder" type="continuous">
     <parent link="shouldermotor"/> <!--Front of shouldermotor-->
     <child  link="upperarm"/> <!--Middle of shouldermotor cylinder-->
-    <origin xyz="0 0 0.0311" rpy="0 0 -0.03049"/>
+    <origin xyz="0 0 0.0311" rpy="0 0 0"/>
     <axis   xyz="0 0 1"/>
   </joint>
 
@@ -140,7 +140,7 @@
   <joint name="elbow" type="continuous">
     <parent link="elbowmotor"/>
     <child  link="lowerarm"/>
-    <origin xyz="0 0 0.0311" rpy="0 0 -0.0289"/>
+    <origin xyz="0 0 0.0311" rpy="0 0 0"/>
     <axis   xyz="0 0 1"/>
   </joint>
 

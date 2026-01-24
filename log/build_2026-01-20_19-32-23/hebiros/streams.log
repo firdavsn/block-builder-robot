@@ -1,0 +1,22 @@
+[2.160s] Invoking command in '/home/robot/robotws/build/hebiros': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/hebiros/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/hebiros/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/hebiros/build --no-deps symlink_data
+[2.922s] running develop
+[3.452s] running egg_info
+[3.502s] writing hebiros.egg-info/PKG-INFO
+[3.504s] writing dependency_links to hebiros.egg-info/dependency_links.txt
+[3.505s] writing entry points to hebiros.egg-info/entry_points.txt
+[3.506s] writing requirements to hebiros.egg-info/requires.txt
+[3.508s] writing top-level names to hebiros.egg-info/top_level.txt
+[3.602s] reading manifest file 'hebiros.egg-info/SOURCES.txt'
+[3.603s] writing manifest file 'hebiros.egg-info/SOURCES.txt'
+[3.672s] running build_ext
+[3.672s] Creating /home/robot/robotws/install/hebiros/lib/python3.12/site-packages/hebiros.egg-link (link to .)
+[3.672s] Installing hebiforce script to /home/robot/robotws/install/hebiros/lib/hebiros
+[3.672s] Installing hebinode script to /home/robot/robotws/install/hebiros/lib/hebiros
+[3.672s] Installing hebiscan script to /home/robot/robotws/install/hebiros/lib/hebiros
+[3.673s] Installing hebitune script to /home/robot/robotws/install/hebiros/lib/hebiros
+[3.674s] Installing plothebi script to /home/robot/robotws/install/hebiros/lib/hebiros
+[3.674s] Installing testsend script to /home/robot/robotws/install/hebiros/lib/hebiros
+[3.674s] 
+[3.674s] Installed /home/robot/robotws/build/hebiros
+[3.674s] running symlink_data
+[3.712s] Invoked command in '/home/robot/robotws/build/hebiros' returned '0': DEBUGINFOD_URLS=https://debuginfod.ubuntu.com PYTHONPATH=/home/robot/robotws/build/hebiros/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/robot/robotws/install/hebiros/lib/python3.12/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py develop --editable --build-directory /home/robot/robotws/build/hebiros/build --no-deps symlink_data

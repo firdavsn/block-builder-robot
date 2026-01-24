@@ -21,8 +21,8 @@ class TrajectoryState:
     min_duration: float = None # secs
     delay_before: float = 0    # secs
     delay_after: float  = 0    # secs
-    t_at_start: float   = None    # secs
-    t_at_end: float     = None    # secs
+    t_at_start: float   = None    # secs (includes delay_before)
+    t_at_end: float     = None    # secs (includes delay_after)
 
 def damped_pinv(J: np.ndarray, gamma: float = 0.001) -> np.ndarray:
     """
@@ -42,19 +42,16 @@ def damped_pinv(J: np.ndarray, gamma: float = 0.001) -> np.ndarray:
 
 
 class Trajectory:
-    def __init__(self, node, q0: np.ndarray, q_init: np.ndarray, dt: float, chain=KinematicChain,):
+    def __init__(self, node, q0: np.ndarray, dt: float, chain=KinematicChain,):
         self.node = node
         self.logger = node.get_logger()
-        self.q_init = q_init
         self.trajectory_states: deque[TrajectoryState] = deque([])
-        self.p0 = chain.fkin(q0)[0]
-        self.logger.info(f"Initial position p0: {self.p0}")
+        self.logger.info(f"Initial position p0: {chain.fkin(q0)[0]}")
         self.dt = dt
         self.chain = chain
-        self.prev_p_desired = None
-        self.lambda_ = 20
-        
+        self.lambda_ = 20.0
         self.q0 = q0
+        self.pos_error = np.zeros(3)
         # self._ensure_valid_q0(q0)
 
     def _ensure_valid_state(self, state: TrajectoryState):
@@ -76,8 +73,6 @@ class Trajectory:
                 state.p = None
             else:
                 state.q = None
-        if state.mode == P_OR_Q.Q:
-            state.q += self.q_init
         return state
 
     def _update_t_start_end(self, t: float):
@@ -144,17 +139,19 @@ class Trajectory:
         q_curr: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         # Velocity inverse kinematics
-        t_state = t - state.t_at_start
+
+        # Reset position error before starting motion
+        if t <= state.t_at_start + state.delay_before:
+            self.pos_error = np.zeros_like(self.pos_error)
+
+        t_state = t - state.t_at_start - state.delay_before
         state_duration = state.min_duration
         (curr_p, _, Jv, _) = self.chain.fkin(q_curr)
         p, v, a = goto5(t_state, state_duration, state.p_init, state.p)
-        if self.prev_p_desired is None or t - self.dt <= state.t_at_start:
-            self.prev_p_desired = curr_p
         Jpinv, _ = damped_pinv(Jv)
-        error = self.prev_p_desired - curr_p
-        qd = Jpinv @ (v + self.lambda_ * error)
+        qd = Jpinv @ (v + self.lambda_ * self.pos_error)
         q = q_curr + qd * self.dt
-        self.prev_p_desired = p
+        self.pos_error = p - self.chain.fkin(q)[0] # pd - pc
         return q, qd
     
     def get_update(
@@ -165,9 +162,12 @@ class Trajectory:
         self._pop_completed_states(t, q_curr)
         
         # Get current state
-        if self.trajectory_states:
+        if self.trajectory_states and \
+           self.trajectory_states[0].t_at_start + self.trajectory_states[0].delay_before <= t and \
+           t <= self.trajectory_states[0].t_at_end - self.trajectory_states[0].delay_after:
             state_curr = self.trajectory_states[0]
-        else:
+        else: # Hold current pos if no active state or in delay period
+            # self.logger.info("Holding current position.")
             q = self.q0
             return q, np.zeros_like(q)
 
@@ -176,7 +176,7 @@ class Trajectory:
         # Compute desired q, qd, qdd
         if state_curr.mode == P_OR_Q.Q:
             q, qd, _ = goto5(
-                t - state_curr.t_at_start, state_curr.min_duration, 
+                t - state_curr.t_at_start - state_curr.delay_before, state_curr.min_duration, 
                 state_curr.q_init, state_curr.q
             )
         else:
