@@ -36,8 +36,8 @@ from std_msgs.msg       import Float32MultiArray
 from threedof.TrajectoryUtils import goto5
 from threedof.trajectory import Trajectory, TrajectoryState, P_OR_Q
 from threedof.KinematicChain import KinematicChain
-from threedof.config import RATE, Q_INIT, Q_READY, JOINT_NAMES, DURATION, OUTER_RADIUS, \
-                              INNER_RADIUS, BASE_MOTOR_POS, TAU_DRIFT, COLLISION_DETECTION, \
+from threedof.config import RATE, Q_READY, JOINT_NAMES, DURATION, OUTER_RADIUS, \
+                              INNER_RADIUS, BASE_MOTOR_POS, COLLISION_DETECTION, \
                               POSITION_ERROR_THRESHOLD, COLLISION_WAIT_DURATION, \
                               VELOCITY_ERROR_THRESHOLD, EFFORT_ERROR_THRESHOLD, TEST_GRAVITY
 
@@ -96,27 +96,26 @@ class DemoNode(Node):
         self.get_logger().info(f"self.q0: {self.q0}")
 
         self.chain = KinematicChain(self, "world", "tip", JOINT_NAMES)
-        self.trajectory = Trajectory(self, self.q0, q_init=Q_INIT.copy(), dt=1/RATE, chain=self.chain)
+        self.trajectory = Trajectory(self, self.q0, dt=1/RATE, chain=self.chain)
         self.trajectory.add_states([
-            TrajectoryState(label="ready_1", min_duration=3, q=np.array([self.q0[0]-Q_INIT[0], 0, self.q0[2]-Q_INIT[2]]), mode=P_OR_Q.Q),
+            TrajectoryState(label="ready_1", min_duration=3, q=np.array([self.q0[0], 0, self.q0[2]]), mode=P_OR_Q.Q),
             TrajectoryState(label="ready_2", min_duration=2, q=Q_READY.copy(), mode=P_OR_Q.Q),
             
-            TrajectoryState(label='point_1', min_duration=DURATION, p=np.array([0.371, 0.604, 0]), mode=P_OR_Q.P),
+            TrajectoryState(label='point_1', min_duration=DURATION, p=np.array([0.331, 0.604, 0]), mode=P_OR_Q.P),
             # TrajectoryState(label="ready_3", min_duration=DURATION, q=Q_READY, mode=P_OR_Q.Q),
-            # TrajectoryState(label='point_2', min_duration=DURATION, p=np.array([0.18, 0.229, 0]), mode=P_OR_Q.P),
+            # TrajectoryState(label='point_2', min_duration=DURATION, p=np.array([0.142, 0.23, 0]), mode=P_OR_Q.P),
             # TrajectoryState(label="ready_4", min_duration=2, q=Q_READY, mode=P_OR_Q.Q),
-            # TrajectoryState(label='point_3', min_duration=5, p=np.array([0.858, 0.419, 0.0015]), mode=P_OR_Q.P),
+            # TrajectoryState(label='point_3', min_duration=5, p=np.array([0.818, 0.419, 0.0]), mode=P_OR_Q.P),
         ])  
         
         self.grav_constants_shoulder = compute_gravity_constants(
-            mass=0.53,
+            mass=0.52,
             length=0.35,
         )
         self.grav_constants_elbow = compute_gravity_constants(
             mass=0.03,
             length=0.15
         )
-        self.waiting_after_collision = None
         
         ##############################################################
         self.pubcmd = self.create_publisher(JointState, '/joint_commands', 10)
@@ -220,65 +219,46 @@ class DemoNode(Node):
         self.trajectory.add_states([ready, point], prioritize=prioritize, t=t)
 
     def gravity(self, q: np.ndarray):
-        q_shoulder = q[1] + Q_INIT[1]
-        q_elbow = q[2] + Q_INIT[2]
+        q_shoulder = q[1]
+        q_elbow = q[2]
         A_shoulder, B_shoulder = self.grav_constants_shoulder
         A_elbow, B_elbow = self.grav_constants_elbow
         tau_shoulder = A_shoulder * np.sin(q_shoulder) + B_shoulder * np.cos(q_shoulder)
         tau_elbow = A_elbow * np.sin(q_shoulder + q_elbow) + B_elbow * np.cos(q_shoulder + q_elbow)
         return -np.array([0, tau_shoulder, tau_elbow])
 
-    # Timer (100Hz) update.
-    def update(self):
-        t = self.get_t()
-        
-        # Handle waiting after collision
-        if self.waiting_after_collision is not None:
-            self.waiting_after_collision += self.dt
-            if self.waiting_after_collision >= COLLISION_WAIT_DURATION:
-                self.get_logger().info("Finished waiting after collision. Resuming trajectory.")
+    def collision_detection(self, t: float):
+        # Collision detection
+        if COLLISION_DETECTION \
+          and self.qc is not None and self.qdc is not None and self.tauc is not None:
+            pos_error = np.linalg.norm(self.qc - self.q) > POSITION_ERROR_THRESHOLD
+            vel_error = np.linalg.norm(self.qdc - self.qd) > VELOCITY_ERROR_THRESHOLD
+            eff_error = np.linalg.norm(self.tauc - self.tau) > EFFORT_ERROR_THRESHOLD
+            if pos_error or vel_error or eff_error:
+                if pos_error:
+                    self.get_logger().info(f"Position error: {np.linalg.norm(self.qc - self.q)}")
+                elif vel_error:
+                    self.get_logger().info(f"Velocity error: {np.linalg.norm(self.qdc - self.qd)}")
+                else:
+                    self.get_logger().info(f"Effort error: {np.linalg.norm(self.tauc - self.tau)}")
+                self.get_logger().info("Collision detected! Clearing trajectory.")
+                self.trajectory.clear_states(self.q)
                 self.trajectory.add_state(
                     TrajectoryState(
-                        label=f"waiting_pos-t={t}",
+                        label=f"ready_after_collision-t={t}",
                         q=Q_READY.copy(),
+                        delay_before=COLLISION_WAIT_DURATION,
                         min_duration=DURATION,
                         mode=P_OR_Q.Q,
                     ),
                     t=t
                 )
-                self.waiting_after_collision = None
-                self.qc = None
-                self.qdc = None
-                self.tauc = None
-            else:
-                # Hold position during wait
-                q = self.q
-                qd = np.zeros_like(self.q)
-                tau = self.gravity(self.q) + TAU_DRIFT
-                self.sendcmd(q, qd, tau)
-                return
+
+    # Timer (100Hz) update.
+    def update(self):
+        t = self.get_t()
         
-        # Collision detection
-        if COLLISION_DETECTION \
-          and self.qc is not None and self.qdc is not None and self.tauc is not None:
-            pos_error = np.linalg.norm(self.qc - self.q)
-            vel_error = np.linalg.norm(self.qdc - self.qd)
-            eff_error = np.linalg.norm(self.tauc - self.tau)
-            if pos_error > POSITION_ERROR_THRESHOLD:
-                self.get_logger().info(f"Pos error = {pos_error:.3f}. Actual q = {self.q}, Command q = {self.qc}")
-                self.waiting_after_collision = 0
-            if vel_error > VELOCITY_ERROR_THRESHOLD:
-                self.get_logger().info(f"Vel error = {vel_error:.3f}. Actual qd = {self.qd}, Command qd = {self.qdc}")
-                self.waiting_after_collision = 0
-            if eff_error > EFFORT_ERROR_THRESHOLD:
-                self.get_logger().info(f"Effort error = {eff_error:.3f}. Actual tau = {self.tau}, Command tau = {self.tauc}")
-                self.waiting_after_collision = 0
-            self.get_logger().debug(f"Position error: {pos_error:.3f}, Velocity error: {vel_error:.3f}, Effort error: {eff_error:.3f}")
-            
-            if self.waiting_after_collision is not None:
-                self.get_logger().info("Collision detected! Clearing trajectory.")
-                self.trajectory.clear_states(self.q)
-                self.waiting_after_collision = 0
+        self.collision_detection(t)
         
         q, qd = self.trajectory.get_update(t, self.q)
         tau = self.gravity(self.q)
@@ -290,7 +270,6 @@ class DemoNode(Node):
         if TEST_GRAVITY:
             q = np.array([])
             qd = np.array([])
-            tau += TAU_DRIFT
         
         # Send commands
         self.sendcmd(q, qd, tau)
