@@ -1,1 +1,0 @@
-/home/robot/robotws/build/detectors/launch/start_usbcam.launch.py

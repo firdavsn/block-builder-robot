@@ -1,1 +1,0 @@
-/home/robot/robotws/src/usb_cam/include/usb_cam/formats/uyvy.hpp

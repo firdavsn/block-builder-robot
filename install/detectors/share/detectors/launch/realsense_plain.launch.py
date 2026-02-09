@@ -1,1 +1,0 @@
-/home/robot/robotws/build/detectors/launch/realsense_plain.launch.py

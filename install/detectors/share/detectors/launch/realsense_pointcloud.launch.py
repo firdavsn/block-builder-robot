@@ -1,1 +1,0 @@
-/home/robot/robotws/build/detectors/launch/realsense_pointcloud.launch.py

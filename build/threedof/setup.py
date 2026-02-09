@@ -1,1 +1,0 @@
-/home/robot/robotws/src/threedof/setup.py

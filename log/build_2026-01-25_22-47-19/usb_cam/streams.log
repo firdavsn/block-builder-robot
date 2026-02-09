@@ -1,8 +1,0 @@
-[0.036s] Invoking command in '/home/robot/robotws/build/usb_cam': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/home/robot/robotws/install/detectors:/home/robot/robotws/install/threedof:/home/robot/robotws/install/hebiros:/home/robot/robotws/install/demo134:/opt/ros/jazzy DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --build /home/robot/robotws/build/usb_cam -- -j4 -l4
-[0.552s] [ 14%] Built target gtest_main
-[0.553s] [ 28%] Built target gtest
-[0.553s] [ 42%] Built target usb_cam
-[0.553s] [ 57%] Built target usb_cam_node_exe
-[0.553s] [ 71%] Built target test_usb_cam_utils
-[0.553s] [ 85%] Built target test_pixel_formats
-[0.553s] [100%] Built target usb_cam_node

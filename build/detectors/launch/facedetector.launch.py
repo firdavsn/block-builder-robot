@@ -1,1 +1,0 @@
-/home/robot/robotws/src/detectors/launch/facedetector.launch.py

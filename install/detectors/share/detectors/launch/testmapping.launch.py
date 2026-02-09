@@ -1,1 +1,0 @@
-/home/robot/robotws/build/detectors/launch/testmapping.launch.py

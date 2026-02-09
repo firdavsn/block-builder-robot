@@ -136,7 +136,7 @@ class Trajectory:
         if state.p_init is None:
             state.p_init = self.chain.fkin(q_curr)[0]
 
-    def ikin(
+    def velocity_ikin(
         self, 
         state: TrajectoryState, 
         t: float,
