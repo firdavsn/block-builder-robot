@@ -140,8 +140,8 @@ class HSVTuneNode(Node):
         frame = cv2.line(frame, (0,vc), (W-1,vc), (255, 255, 255), 1)
 
         # Report the center HSV values.  Note the row comes first.
-        self.get_logger().info(
-            "Center pixel HSV = (%3d, %3d, %3d)" % tuple(hsv[vc, uc]))
+        # self.get_logger().info(
+        #     "Center pixel HSV = (%3d, %3d, %3d)" % tuple(hsv[vc, uc]))
 
         # Convert the frame back into a ROS image and republish.
         self.pubrgb.publish(self.bridge.cv2_to_imgmsg(frame, "rgb8"))

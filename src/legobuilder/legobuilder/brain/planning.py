@@ -7,7 +7,7 @@ import numpy as np
 from math import sqrt
 from copy import deepcopy
 
-from legobuilder.vision.schemas import ObjectType, Object
+from legobuilder.schemas import ObjectType, Object
 from legobuilder.kinematics.trajectory import TrajectoryState, P_OR_Q
 
 from legobuilder.config import (
@@ -15,6 +15,7 @@ from legobuilder.config import (
     DURATION,
     ARC_HEIGHT,
     ARC_SPEED,
+    BLOCK_DIMS,
     DISK_DIMS,
     STRIP_DIMS,
     OUTER_RADIUS,
@@ -85,8 +86,10 @@ class TrajectoryPlanner:
 
     def _get_first_position(self, obj: Object) -> np.ndarray:
         """Get the first touch position for an object."""
-        if obj.obj_type == ObjectType.DISK:
-            return np.array([obj.center_xyz[0], obj.center_xyz[1], DISK_DIMS['thickness']])
+        if obj.obj_type.is_block():
+            return np.array([obj.center_xyz[0], obj.center_xyz[1], BLOCK_DIMS['thickness'] + 0.05])
+        elif obj.obj_type == ObjectType.DISK:
+            return np.array([obj.center_xyz[0], obj.center_xyz[1], DISK_DIMS['thickness'] + 0.05])
         elif obj.obj_type == ObjectType.STRIP:
             cnt = np.array([obj.center_xyz[0], obj.center_xyz[1], 0])
             quat = obj.quaternion
@@ -96,7 +99,9 @@ class TrajectoryPlanner:
 
     def _get_last_position(self, obj: Object) -> np.ndarray:
         """Get the last touch position for an object."""
-        if obj.obj_type == ObjectType.DISK:
+        if obj.obj_type.is_block():
+            return np.array([obj.center_xyz[0], obj.center_xyz[1], BLOCK_DIMS['thickness']])
+        elif obj.obj_type == ObjectType.DISK:
             return np.array([obj.center_xyz[0], obj.center_xyz[1], DISK_DIMS['thickness']])
         elif obj.obj_type == ObjectType.STRIP:
             cnt = np.array([obj.center_xyz[0], obj.center_xyz[1], 0])
@@ -147,7 +152,37 @@ class TrajectoryPlanner:
 
         num_objs = len(detected_objects)
         for obj_idx, obj in enumerate(detected_objects):
-            if obj.obj_type == ObjectType.DISK:
+            blocks = {}
+            
+            if obj.obj_type.is_block():
+                x, y, z = obj.center_xyz[0], obj.center_xyz[1], BLOCK_DIMS['thickness']
+                self.logger.info(f"Planning trajectory for block at {x:.3f}, {y:.3f}, {z:.3f}")
+
+                if not is_point_reachable(np.array([x, y, z])):
+                    self.logger.info("Block is not reachable, ignoring.")
+                    continue
+
+                # First go to a position 5cm above the disk
+                approach_height = z + 0.05
+                p_approach = np.array([x, y, approach_height])
+                p_touch = np.array([x, y, z])
+                block_approach = TrajectoryState(
+                    p=p_approach,
+                    pd=compute_passthrough_velocity(p_approach, p_touch, magnitude=0.05),
+                    min_duration=DURATION/2,
+                    mode=P_OR_Q.P,
+                )
+                # Then descend to touch the disk
+                block_touch = TrajectoryState(
+                    p=p_touch,
+                    min_duration=DURATION/4,
+                    delay_after=1.0,
+                    mode=P_OR_Q.P,
+                )
+                states_to_add.append(block_approach)
+                states_to_add.append(block_touch)
+                
+            elif obj.obj_type == ObjectType.DISK:
                 x, y, z = obj.center_xyz[0], obj.center_xyz[1], DISK_DIMS['thickness']
                 self.logger.info(f"Planning trajectory for disk at {x:.3f}, {y:.3f}, {z:.3f}")
 

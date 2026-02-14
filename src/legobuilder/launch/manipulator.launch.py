@@ -1,15 +1,3 @@
-"""Run the touchtable code
-
-   This launches all necessary pieces.
-
-   This should start
-     1) RVIZ, ready to view the robot
-     2) The robot_state_publisher (likely listening to default /joint_states)
-     3) The HEBI node to communicate with the motors
-     4) The trajectory code (sending /joint_commands at 100Hz)
-
-"""
-
 import os
 import xacro
 
@@ -18,6 +6,8 @@ from ament_index_python.packages import get_package_share_directory as pkgdir
 from launch                            import LaunchDescription
 from launch.actions                    import Shutdown
 from launch_ros.actions                import Node
+
+from legobuilder.config import JOINT_NAMES, MOTOR_NAMES
 
 
 #
@@ -32,8 +22,7 @@ def generate_launch_description():
     rvizcfg = os.path.join(pkgdir('legobuilder'), 'rviz/viewurdfandimage.rviz')
 
     # Locate/load the robot's URDF file (XML).
-    # urdf = os.path.join(pkgdir('threedof'), 'urdf/threedof.urdf')
-    urdf = os.path.join(pkgdir('legobuilder'), 'urdf/threedof.urdf')
+    urdf = os.path.join(pkgdir('legobuilder'), 'urdf/fivedof.urdf')
     with open(urdf, 'r') as file:
         robot_description = file.read()
 
@@ -56,7 +45,8 @@ def generate_launch_description():
         package    = 'robot_state_publisher',
         executable = 'robot_state_publisher',
         output     = 'screen',
-        parameters = [{'robot_description': robot_description}])
+        parameters = [{'robot_description': robot_description}],
+        remappings = [('/joint_states', '/joint_states_viz')])
 
     # Configure a node for the hebi interface.
     node_hebi = Node(
@@ -65,8 +55,8 @@ def generate_launch_description():
         executable = 'hebinode',
         output     = 'screen',
         parameters = [{'family':   'robotlab'},
-                      {'motors':   ['4.5',  '4.4',      '4.3']},
-                      {'joints':   ['base', 'shoulder', 'elbow']}],
+                      {'motors':   MOTOR_NAMES},
+                      {'joints':   JOINT_NAMES}],
         on_exit    = Shutdown())
 
     # Configure a trajectory node.

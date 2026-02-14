@@ -50,7 +50,7 @@
   <joint name="base" type="continuous">
     <parent link="basemotor"/> <!--Bottom of basemotor-->
     <child  link="lbracket"/> <!--Top of basemotor-->
-    <origin xyz="0 0 0.0451" rpy="0 0 0"/> <!--z: half basemotor thickness-->
+    <origin xyz="0 0 0.0451" rpy="0 0 0"/> <!--z: basemotor thickness-->
     <axis   xyz="0 0 1"/>
   </joint>
 
@@ -79,7 +79,6 @@
       </geometry>
       <material name="wood"/>
     </visual>
-
   </link>
 
   <joint name="lbracket" type="fixed">

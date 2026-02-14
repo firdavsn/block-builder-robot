@@ -29,7 +29,7 @@ def generate_launch_description():
     # LOCATE FILES
 
     # Locate/load the robot's URDF file (XML).
-    urdf = os.path.join(pkgdir('legobuilder'), 'urdf/threedof.urdf')
+    urdf = os.path.join(pkgdir('legobuilder'), 'urdf/fivedof.urdf')
     with open(urdf, 'r') as file:
         robot_description = file.read()
 

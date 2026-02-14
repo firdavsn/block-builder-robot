@@ -17,6 +17,7 @@ from std_msgs.msg       import Float32MultiArray
 
 from legobuilder.kinematics.trajectory_utils import goto5
 from legobuilder.kinematics.trajectory import Trajectory, TrajectoryState, P_OR_Q
+from legobuilder.kinematics.gravity import WeightModel
 from legobuilder.config import (
     MANIPULATOR_RATE as RATE,
     Q_READY,
@@ -30,6 +31,7 @@ from legobuilder.config import (
     COLLISION_WAIT_DURATION,
     VELOCITY_ERROR_THRESHOLD,
     EFFORT_ERROR_THRESHOLD,
+    STARTUP_GRAV_DURATION,
     TEST_GRAVITY,
     ARC_HEIGHT,
     ARC_SPEED,
@@ -37,13 +39,15 @@ from legobuilder.config import (
     HEARTBEAT_TIMEOUT,
     DISK_DIMS,
     STRIP_DIMS,
+    GRIPPER_MOTOR_CLOSED_RAD,
+    GRIPPER_MOTOR_OPEN_RAD,
+    GRIPPER_PRISMATIC_CLOSED_M,
+    GRIPPER_PRISMATIC_OPEN_M,
+    GRIPPER_JOINT_INDEX,
 )
 
 from legobuilder_interfaces.msg import (
-    ObjectArray,
-    DetectedObject,
     TrajectoryStateMsg,
-    TrajectoryStateArray,
     TrajectoryCommandMsg,
     TrajectoryCompleteMsg,
     ContactMsg,
@@ -52,8 +56,16 @@ from legobuilder_interfaces.msg import (
 def compute_passthrough_velocity(current_p: np.ndarray, next_p: np.ndarray, magnitude: float) -> np.ndarray:
     """Compute velocity vector to smoothly transition to next waypoint."""
     if magnitude <= 0:
-        return np.zeros(3)
+        return np.zeros(len(JOINT_NAMES))
     return (next_p - current_p) / np.linalg.norm(next_p - current_p) * magnitude
+
+def gripper_rad_to_meters(rad_value: float) -> float:
+    """Convert gripper motor position from radians to prismatic meters."""
+    t = (rad_value - GRIPPER_MOTOR_CLOSED_RAD) / (GRIPPER_MOTOR_OPEN_RAD - GRIPPER_MOTOR_CLOSED_RAD)
+    meters = GRIPPER_PRISMATIC_CLOSED_M + t * (GRIPPER_PRISMATIC_OPEN_M - GRIPPER_PRISMATIC_CLOSED_M)
+    lo = min(GRIPPER_PRISMATIC_CLOSED_M, GRIPPER_PRISMATIC_OPEN_M)
+    hi = max(GRIPPER_PRISMATIC_CLOSED_M, GRIPPER_PRISMATIC_OPEN_M)
+    return max(lo, min(hi, meters))
 
 def is_point_reachable(p: np.ndarray) -> bool:
     p_rel = p - BASE_MOTOR_POS
@@ -64,16 +76,6 @@ def is_point_reachable(p: np.ndarray) -> bool:
         return False
     return True
 
-def compute_gravity_constants(
-    mass: float = 0.5,    # kg
-    length: float = 0.35,  # m
-    g: float = 9.81 # m/s^2
-):
-    A = length * mass * g
-    B = 0  # assuming start in stand-up position
-    return A, B
-
-import numpy as np
 
 def apply_quaternion(
     pos: tuple[float, float, float],                # x, y, z
@@ -107,18 +109,15 @@ class ManipulatorNode(Node):
         # Initialize the node and store the future object (to end).
         super().__init__(name)
         self.future = future
+        self.start_time = self.get_clock().now()
+        self.logger = self.get_logger()
 
         # Create a temporary subscriber to grab the initial position.
         self.q0 = self.grabfbk()
-        self.get_logger().info("Initial positions: %r" % self.q0)
+        self.logger.info("Initial positions: %r" % self.q0)
 
         ##############################################################
         # INITIALIZE YOUR DATA!
-
-        self.start_time = self.get_clock().now()
-        
-        self.get_logger().info(f"type(start_time): {type(self.start_time)}")
-        self.get_logger().info(f"type(clock): {type(self.get_clock())}")
 
         # Actual states
         self.q = self.q0
@@ -130,28 +129,32 @@ class ManipulatorNode(Node):
         self.qdc = None
         self.tauc = None
 
-        self.get_logger().info(f"self.q0: {self.q0}")
+        self.logger.info(f"self.q0: {self.q0}")
 
         self.trajectory = Trajectory(self, self.q0, dt=1/RATE, clock=self.get_clock(), start_time=self.start_time)
         self.trajectory.add_states([
-            TrajectoryState(min_duration=3, q=np.array([self.q0[0], 0, self.q0[2]]), mode=P_OR_Q.Q),
-            TrajectoryState(min_duration=2, q=Q_READY.copy(), mode=P_OR_Q.Q),
+            # Lift shoulder while keeping rest constant
+            TrajectoryState(
+                min_duration=4, 
+                q=np.array([self.q0[0], 0, self.q0[2], self.q0[3], self.q0[4], self.q0[5]]), 
+                mode=P_OR_Q.Q,
+                delay_before=STARTUP_GRAV_DURATION
+            ),
+            TrajectoryState(min_duration=4, q=Q_READY.copy(), mode=P_OR_Q.Q),
         ])  
         
-        self.grav_constants_shoulder = compute_gravity_constants(
-            mass=0.52,
-            length=0.35,
-        )
-        self.grav_constants_elbow = compute_gravity_constants(
-            mass=0.03,
-            length=0.15
-        )
+        self.weight_model = WeightModel()
         
         self.executing_trajectory = False
         self.was_executing = False  # Track state changes for completion detection
 
         ##############################################################
         self.pubcmd = self.create_publisher(JointState, '/joint_commands', 10)
+
+        # Publisher for visualization-ready joint states (gripper converted to meters)
+        self.pub_joint_states_viz = self.create_publisher(
+            JointState, '/joint_states_viz', 10
+        )
 
         # Publishers for trajectory feedback to brain
         self.pub_trajectory_complete = self.create_publisher(
@@ -186,14 +189,14 @@ class ManipulatorNode(Node):
             self.recv_trajectory_command,
             10
         )
-        self.get_logger().info("Waiting for a /joint_commands subscriber...")
+        self.logger.info("Waiting for a /joint_commands subscriber...")
         while(not self.count_subscribers('/joint_commands')):
             pass
 
         # Create a timer to keep calculating/sending commands.
         self.dt           = 1 / RATE
         self.timer     = self.create_timer(self.dt, self.update)
-        self.get_logger().info("Sending commands with dt of %f seconds (%fHz)" %
+        self.logger.info("Sending commands with dt of %f seconds (%fHz)" %
                                (self.timer.timer_period_ns * 1e-9, RATE))
 
     # Shutdown
@@ -225,10 +228,10 @@ class ManipulatorNode(Node):
         cmdmsg = JointState()
         cmdmsg.header.stamp    = self.get_clock().now().to_msg()
         cmdmsg.header.frame_id = 'world'
-        cmdmsg.name            = ['base', 'shoulder', 'elbow']
-        cmdmsg.position        = pos
-        cmdmsg.velocity        = vel
-        cmdmsg.effort          = eff
+        cmdmsg.name            = JOINT_NAMES
+        cmdmsg.position        = [float(v) for v in pos]
+        cmdmsg.velocity        = [float(v) for v in vel]
+        cmdmsg.effort          = [float(v) for v in eff]
         self.pubcmd.publish(cmdmsg)
 
     def get_t(self):
@@ -242,7 +245,7 @@ class ManipulatorNode(Node):
         msg.header.frame_id = 'world'
         msg.states_executed = self.states_executed
         self.pub_trajectory_complete.publish(msg)
-        self.get_logger().info(f"Published trajectory complete: {self.states_executed} states executed")
+        self.logger.info(f"Published trajectory complete: {self.states_executed} states executed")
 
     def publish_contact(self, contact_type: int = ContactMsg.CONTACT_COLLISION):
         """Publish contact/collision event to brain."""
@@ -255,24 +258,24 @@ class ManipulatorNode(Node):
         if self.qc is not None:
             msg.position_error = list(self.qc - self.q)
         else:
-            msg.position_error = [0.0, 0.0, 0.0]
+            msg.position_error = [0.0] * len(JOINT_NAMES)
 
         if self.qdc is not None:
             msg.velocity_error = list(self.qdc - self.qd)
         else:
-            msg.velocity_error = [0.0, 0.0, 0.0]
+            msg.velocity_error = [0.0] * len(JOINT_NAMES)
 
         if self.tauc is not None:
             msg.effort_error = list(self.tauc - self.tau)
         else:
-            msg.effort_error = [0.0, 0.0, 0.0]
+            msg.effort_error = [0.0] * len(JOINT_NAMES)
 
         msg.q_actual = list(self.q)
         msg.qd_actual = list(self.qd)
         msg.states_remaining = len(self.trajectory.trajectory_states)
 
         self.pub_contact.publish(msg)
-        self.get_logger().info(f"Published contact: type={contact_type}")
+        self.logger.info(f"Published contact: type={contact_type}")
 
     def recv_brain_heartbeat(self, msg: Bool):
         """Callback for brain heartbeat."""
@@ -280,7 +283,7 @@ class ManipulatorNode(Node):
         self.is_brain_online = True
         self.brain_last_seen = self.get_t()
         if not was_online:
-            self.get_logger().info("Brain is now online")
+            self.logger.info("Brain is now online")
 
     def recv_detector_heartbeat(self, msg: Bool):
         """Callback for detector heartbeat."""
@@ -288,7 +291,7 @@ class ManipulatorNode(Node):
         self.is_detector_online = True
         self.detector_last_seen = self.get_t()
         if not was_online:
-            self.get_logger().info("Detector is now online")
+            self.logger.info("Detector is now online")
 
     def heartbeat_tick(self):
         """Publish heartbeat and check for timed-out nodes."""
@@ -300,12 +303,12 @@ class ManipulatorNode(Node):
         # Check for timed-out nodes
         if self.is_brain_online and self.brain_last_seen is not None:
             if t - self.brain_last_seen > HEARTBEAT_TIMEOUT:
-                self.get_logger().warn("Brain went offline")
+                self.logger.warn("Brain went offline")
                 self.is_brain_online = False
 
         if self.is_detector_online and self.detector_last_seen is not None:
             if t - self.detector_last_seen > HEARTBEAT_TIMEOUT:
-                self.get_logger().warn("Detector went offline")
+                self.logger.warn("Detector went offline")
                 self.is_detector_online = False
 
     ######################################################################
@@ -313,10 +316,23 @@ class ManipulatorNode(Node):
 
     # Receive actual state - called repeatedly by incoming messages.
     def recvact(self, msg):
-        # Save the actual states.
+        # Save the actual states (raw radians for control loop).
         self.q = np.array(msg.position)
         self.qd = np.array(msg.velocity)
         self.tau = np.array(msg.effort)
+
+        # Publish viz joint states with gripper converted to prismatic meters
+        viz_msg = JointState()
+        viz_msg.header = msg.header
+        viz_msg.name = list(msg.name)
+        viz_msg.position = list(msg.position)
+        viz_msg.velocity = list(msg.velocity)
+        viz_msg.effort = list(msg.effort)
+        if len(viz_msg.position) > GRIPPER_JOINT_INDEX:
+            viz_msg.position[GRIPPER_JOINT_INDEX] = gripper_rad_to_meters(
+                msg.position[GRIPPER_JOINT_INDEX]
+            )
+        self.pub_joint_states_viz.publish(viz_msg)
 
     def recv_trajectory_command(self, msg: TrajectoryCommandMsg):
         """
@@ -328,7 +344,7 @@ class ManipulatorNode(Node):
         - COMMAND_APPEND_BACK: Add states to end of queue
         """
         if not msg.states:
-            self.get_logger().warn("Received empty trajectory command")
+            self.logger.warn("Received empty trajectory command")
             return
 
         # Convert messages to TrajectoryState objects
@@ -348,21 +364,21 @@ class ManipulatorNode(Node):
 
         # Execute based on command type
         if msg.command == TrajectoryCommandMsg.COMMAND_REPLACE:
-            self.get_logger().info(f"REPLACE: Clearing queue, adding {len(states_to_add)} states")
+            self.logger.info(f"REPLACE: Clearing queue, adding {len(states_to_add)} states")
             self.trajectory.clear_states(self.q)
             self.states_executed = 0
             self.trajectory.add_states(states_to_add, prioritize=False)
 
         elif msg.command == TrajectoryCommandMsg.COMMAND_APPEND_FRONT:
-            self.get_logger().info(f"APPEND_FRONT: Adding {len(states_to_add)} states to front")
+            self.logger.info(f"APPEND_FRONT: Adding {len(states_to_add)} states to front")
             self.trajectory.add_states(states_to_add, prioritize=True)
 
         elif msg.command == TrajectoryCommandMsg.COMMAND_APPEND_BACK:
-            self.get_logger().info(f"APPEND_BACK: Adding {len(states_to_add)} states to back")
+            self.logger.info(f"APPEND_BACK: Adding {len(states_to_add)} states to back")
             self.trajectory.add_states(states_to_add, prioritize=False)
 
         else:
-            self.get_logger().error(f"Unknown command type: {msg.command}")
+            self.logger.error(f"Unknown command type: {msg.command}")
             return
 
         self.executing_trajectory = True
@@ -370,13 +386,13 @@ class ManipulatorNode(Node):
         
 
     def gravity(self, q: np.ndarray):
-        q_shoulder = q[1]
-        q_elbow = q[2]
-        A_shoulder, B_shoulder = self.grav_constants_shoulder
-        A_elbow, B_elbow = self.grav_constants_elbow
-        tau_shoulder = A_shoulder * np.sin(q_shoulder) + B_shoulder * np.cos(q_shoulder)
-        tau_elbow = A_elbow * np.sin(q_shoulder + q_elbow) + B_elbow * np.cos(q_shoulder + q_elbow)
-        return -np.array([0, tau_shoulder, tau_elbow])
+        tau = self.weight_model.compute_gravity_torques(q) # , self.logger)
+        t = self.get_t()
+        # Scale gravity torques up over the startup duration to prevent sudden jolts
+        if t < STARTUP_GRAV_DURATION:
+            scale = t / STARTUP_GRAV_DURATION
+            tau *= scale
+        return tau
 
     def collision_detection(self, t: float):
         def _get_error_thresholds():
@@ -397,14 +413,20 @@ class ManipulatorNode(Node):
             pos_error = np.linalg.norm(self.qc - self.q) > p_th
             vel_error = np.linalg.norm(self.qdc - self.qd) > v_th
             eff_error = np.linalg.norm(self.tauc - self.tau) > e_th
+            
+            # self.logger.info(
+            #     f"Position Error: {np.linalg.norm(self.qc - self.q):.2f} (th={p_th:.2f}), "
+            #     f"Velocity Error: {np.linalg.norm(self.qdc - self.qd):.2f} (th={v_th:.2f}), "
+            #     f"Effort Error: {np.linalg.norm(self.tauc - self.tau):.2f} (th={e_th:.2f})"
+            # )
             if pos_error or vel_error or eff_error:
                 if pos_error:
-                    self.get_logger().info(f"Position error: {np.linalg.norm(self.qc - self.q)}")
+                    self.logger.info(f"Position error: {np.linalg.norm(self.qc - self.q)}")
                 elif vel_error:
-                    self.get_logger().info(f"Velocity error: {np.linalg.norm(self.qdc - self.qd)}")
+                    self.logger.info(f"Velocity error: {np.linalg.norm(self.qdc - self.qd)}")
                 else:
-                    self.get_logger().info(f"Effort error: {np.linalg.norm(self.tauc - self.tau)}")
-                self.get_logger().info("Collision detected! Clearing trajectory.")
+                    self.logger.info(f"Effort error: {np.linalg.norm(self.tauc - self.tau)}")
+                self.logger.info("Collision detected! Clearing trajectory.")
                 self.trajectory.clear_states(self.q)
 
                 if self.is_brain_online:
@@ -412,7 +434,7 @@ class ManipulatorNode(Node):
                     self.publish_contact(ContactMsg.CONTACT_COLLISION)
                 else:
                     # Brain offline - handle recovery locally
-                    self.get_logger().info("Brain offline, adding recovery trajectory locally")
+                    self.logger.info("Brain offline, adding recovery trajectory locally")
                     self.trajectory.add_state(
                         TrajectoryState(
                             q=Q_READY.copy(),
@@ -440,18 +462,27 @@ class ManipulatorNode(Node):
         # Track states executed by checking queue length before/after update
         queue_len_before = len(self.trajectory.trajectory_states)
 
+        # Apply collision detection
         self.collision_detection(t)
 
+        # Get the next command from the trajectory
         q, qd = self.trajectory.get_update(t)
 
         # Count completed states
         queue_len_after = len(self.trajectory.trajectory_states)
         if queue_len_after < queue_len_before:
             self.states_executed += (queue_len_before - queue_len_after)
+            
+        # Apply gravity compensation
         tau = self.gravity(self.q)
+        
+        # Store commands
         self.qc = q if len(q) > 0 else None
         self.qdc = qd if len(qd) > 0 else None
         self.tauc = tau if len(tau) > 0 else None
+        
+        # Force gripper to be closed
+        # q[-1] = -0.5
         
         # Update commands for when testing gravity
         if TEST_GRAVITY:
@@ -481,9 +512,9 @@ def main(args=None):
 
     # Report the reason for shutting down.
     if future.done():
-        node.get_logger().info("Stopping: " + future.result())
+        node.logger.info("Stopping: " + future.result())
     else:
-        node.get_logger().info("Stopping: Interrupted")
+        node.logger.info("Stopping: Interrupted")
 
     # Shutdown the node and ROS.
     node.shutdown()

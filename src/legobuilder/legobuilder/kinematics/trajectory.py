@@ -72,6 +72,8 @@ class Trajectory:
         if not state:
             return
         
+        # self.logger.info(f"Adding trajectory state: {state}")
+        
         if prioritize:
             self.trajectory_states.appendleft(state)
         else:
@@ -134,6 +136,7 @@ class Trajectory:
             qd_final = state_curr.qd if state_curr.qd is not None else np.zeros_like(state_curr.q)
 
             # Compute active trajectory using spline5 with velocity constraints
+            # self.logger.info(f"state_curr.q: {state_curr.q}, state_curr.q_init: {state_curr.q_init}")
             q, qd = spline5(
                 t - state_curr.t_at_start - state_curr.delay_before,
                 state_curr.min_duration,

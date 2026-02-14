@@ -8,7 +8,7 @@ import numpy as np
 
 from legobuilder_interfaces.msg import ContourInfoMsg
 
-from legobuilder.vision.schemas import ObjectType, Object
+from legobuilder.schemas import ObjectType, Object
 from legobuilder.kinematics.trajectory import TrajectoryState, P_OR_Q
 from legobuilder.kinematics.kinematic_chain import NRIKinConfig
 
@@ -38,6 +38,19 @@ class BrainProcessor:
         self.object_processor = ObjectProcessor(logger, get_t_func)
         self.planner = TrajectoryPlanner(logger)
 
+    def _color_to_object_type(self, color):
+        """Helper function to convert contour color to ObjectType."""
+        if color == ContourInfoMsg.YELLOW:
+            return ObjectType.YELLOW_BLOCK
+        elif color == ContourInfoMsg.BLUE:
+            return ObjectType.BLUE_BLOCK
+        elif color == ContourInfoMsg.GREEN:
+            return ObjectType.GREEN_BLOCK
+        elif color == ContourInfoMsg.RED:
+            return ObjectType.RED_BLOCK
+        else:
+            return None
+
     def convert_contour_msgs_to_objects(
         self,
         contour_msgs: list[ContourInfoMsg]
@@ -62,10 +75,13 @@ class BrainProcessor:
                     center_xyz=(msg.center_x, msg.center_y, 0.0),
                 )
             elif msg.shape_type == ContourInfoMsg.RECTANGLE:
+                obj_type = self._color_to_object_type(msg.color)
+                if obj_type is None:
+                    continue
                 obj = Object(
                     t=t_now,
                     frame_idx=msg.frame_idx,
-                    obj_type=ObjectType.STRIP,
+                    obj_type=obj_type,
                     center_xyz=(msg.center_x, msg.center_y, 0.0),
                     quaternion=(msg.quaternion.x, msg.quaternion.y, msg.quaternion.z, msg.quaternion.w),
                 )

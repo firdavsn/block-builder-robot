@@ -231,7 +231,7 @@ class DetectorNode(Node):
     
     def _get_contours(self, binary: np.ndarray) -> tuple[np.ndarray]:
         # Erode and Dilate. Definitely adjust the iterations!
-        iter = 3
+        iter = 2
         binary = cv2.erode( binary, None, iterations=iter)
         binary = cv2.dilate(binary, None, iterations=2*iter)
         binary = cv2.erode( binary, None, iterations=iter)

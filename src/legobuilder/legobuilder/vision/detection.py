@@ -6,11 +6,11 @@ import cv_bridge
 from pydantic import BaseModel
 from collections import defaultdict
 
-from legobuilder.vision.schemas import (
+from legobuilder.schemas import (
     ContourInfo,
     CircleContourInfo,
     RectangleContourInfo,
-    ObjectType, Object
+    ObjectType, Object, Color
 )
 from legobuilder.vision.mapping import Mapper
 from sklearn.cluster import DBSCAN
@@ -24,7 +24,6 @@ from legobuilder.config import (
     ERODE_DILATE_ITERATIONS,
     CIRCLE_CONTOUR_TOLERANCE,
     RECTANGLE_CONTOUR_TOLERANCE,
-    BUFFER_DURATION,
     CLUSTERING_SETTINGS,
     PRESENCE_DURATION_THRESHOLD,
     ABSENCE_DURATION_TOLERANCE,
@@ -40,7 +39,6 @@ class DetectorConfig(BaseModel):
     erode_dilate_iterations: int = ERODE_DILATE_ITERATIONS
     circle_contour_tolerance: float = CIRCLE_CONTOUR_TOLERANCE
     rectangle_contour_tolerance: float = RECTANGLE_CONTOUR_TOLERANCE
-    buffer_duration: float = BUFFER_DURATION
     clustering_settings: dict = CLUSTERING_SETTINGS
     presence_duration_threshold: float = PRESENCE_DURATION_THRESHOLD
     absence_duration_tolerance: float = ABSENCE_DURATION_TOLERANCE
@@ -58,6 +56,7 @@ class Detector:
     blue   = (  0,   0, 255)
     yellow = (255, 255,   0)
     white  = (255, 255, 255)
+    orange = (255, 165, 0)
     
     def __init__(
         self,
@@ -66,9 +65,6 @@ class Detector:
         clock,
         start_time: float
     ):
-        self.object_buffer = {} # ObjectType: [Object]
-
-        
         self.hsv_limits = detector_config.hsv_limits
         self.erode_dilate_iterations = detector_config.erode_dilate_iterations
         self.circle_contour_tolerance = detector_config.circle_contour_tolerance
@@ -76,7 +72,6 @@ class Detector:
         self.clustering_settings = detector_config.clustering_settings
         self.presence_duration_threshold = detector_config.presence_duration_threshold
         self.absence_duration_tolerance = detector_config.absence_duration_tolerance
-        self.buffer_duration = detector_config.buffer_duration
         self.stability_thresholds = detector_config.stability_thresholds
         self.smoothing_window_duration = detector_config.smoothing_window_duration
         
@@ -106,20 +101,26 @@ class Detector:
         frame_hsv = cv2.cvtColor(frame, cv2.COLOR_RGB2HSV)
         return frame, frame_hsv
     
-    def filter_color(self, frame_hsv: arr, color: str) -> arr | None:
+    def filter_color(self, frame_hsv: arr, color: Color) -> arr | None:
         if color not in self.hsv_limits:
             self.logger.warning(f"HSV limits for color '{color}' not found.")
             return None
         min_limits = self.hsv_limits[color][:, 0]
         max_limits = self.hsv_limits[color][:, 1]
         binary = cv2.inRange(frame_hsv, min_limits, max_limits)
-        return binary
-    
-    def _get_contours(self, binary: arr) -> list[arr]:
+        
         iters = self.erode_dilate_iterations
         binary = cv2.erode( binary, None, iterations=iters)
         binary = cv2.dilate(binary, None, iterations=2*iters)
         binary = cv2.erode( binary, None, iterations=iters)
+        
+        return binary
+    
+    def _get_contours(self, binary: arr) -> list[arr]:
+        # iters = self.erode_dilate_iterations
+        # binary = cv2.erode( binary, None, iterations=iters)
+        # binary = cv2.dilate(binary, None, iterations=2*iters)
+        # binary = cv2.erode( binary, None, iterations=iters)
 
         (contours, hierarchy) = cv2.findContours(
             binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -220,9 +221,29 @@ class Detector:
             
             return is_rectangle, rectangle_contour_info
         
-        is_circle, circle_contour_info = is_contour_circle(contour, self.circle_contour_tolerance)
-        is_rectangle, rectangle_contour_info = is_contour_rectangle(contour, self.rectangle_contour_tolerance)
+        def is_contour_square(
+            contour: arr, tolerance: float
+        ) -> tuple[bool, RectangleContourInfo]:
+            is_rectangle, rectangle_contour_info = is_contour_rectangle(contour, tolerance)
+            if not is_rectangle:
+                return False, None
+            
+            # Check if width and length are similar enough to be a square
+            max_dim = max(rectangle_contour_info.width, rectangle_contour_info.length)
+            if abs(rectangle_contour_info.width - rectangle_contour_info.length) / max_dim < tolerance:
+                return True, rectangle_contour_info
+            else:
+                return False, None
         
+        # is_circle, circle_contour_info = is_contour_circle(contour, self.circle_contour_tolerance)
+        is_circle = False # Only detecting blocks
+        
+        is_rectangle, rectangle_contour_info = is_contour_rectangle(contour, self.rectangle_contour_tolerance)
+        # is_rectangle = False
+
+        # is_square, rectangle_contour_info = is_contour_square(contour, self.rectangle_contour_tolerance)
+        is_square = False # Only detecting blocks, not distinguishing squares vs rectangles
+
         if is_circle and is_rectangle:
             self.logger.warning("Contour is both circle and rectangle?")
         
@@ -230,148 +251,7 @@ class Detector:
             return circle_contour_info
         elif is_rectangle and rectangle_contour_info is not None:
             return rectangle_contour_info
-    
-    def _update_buffers(self, contour_infos: list[ContourInfo]):
-        for contour_info in contour_infos:
-            if contour_info.is_circle:
-                obj = Object(
-                    t=contour_info.t,
-                    frame_idx=contour_info.frame_idx,
-                    obj_type=ObjectType.DISK,
-                    center_xyz=[contour_info.center_xy[0], contour_info.center_xy[1], 0.0],
-                    contour_info=contour_info
-                )
-            elif contour_info.is_rectangle:
-                obj = Object(
-                    t=contour_info.t,
-                    frame_idx=contour_info.frame_idx,
-                    obj_type=ObjectType.STRIP,
-                    center_xyz=[contour_info.center_xy[0], contour_info.center_xy[1], 0.0],
-                    quaternion=contour_info.quaternion,
-                    contour_info=contour_info
-                )
-            else:
-                continue
-            if obj.obj_type not in self.object_buffer:
-                self.object_buffer[obj.obj_type] = []
-            self.object_buffer[obj.obj_type].append(obj)
-        
-        t = self.get_t()
-        for obj_type in self.object_buffer:
-            while len(self.object_buffer[obj_type]) > 0 and \
-              t - self.object_buffer[obj_type][0].t > self.buffer_duration:
-                self.object_buffer[obj_type].pop(0)
 
-    def _cluster_bufferred_objects(self, obj_type: ObjectType):
-        if obj_type not in self.clustering_settings:
-            self.logger.warning(f"Clustering settings for object type '{obj_type}' not found.")
-        
-        obj_centers = []
-        for obj in self.object_buffer.get(obj_type, []):
-            obj_centers.append(np.array(obj.center_xyz))
-            
-        if len(obj_centers) == 0:
-            return
-        
-        settings = self.clustering_settings[obj_type]
-        labels = DBSCAN(     # Cluster labels for each point in the buffer
-            eps=settings['eps'], 
-            min_samples=settings['min_samples']
-        ).fit(np.array(obj_centers)).labels_
-        labels = [int(label) if label != -1 else None for label in labels]
-
-        for i, obj in enumerate(self.object_buffer.get(obj_type, [])):
-            obj.obj_label = labels[i]
-    
-    def _detect(self) -> list[Object]:
-        t = self.get_t()
-        
-        detected_objects: list[Object] = []
-        
-        for obj_type, b_objs in self.object_buffer.items():
-            label_to_buffered = defaultdict(list)
-            for b_obj in b_objs:
-                if b_obj.obj_label is not None:
-                    label_to_buffered[b_obj.obj_label].append(b_obj)
-            
-            for label, l_objs in label_to_buffered.items():
-                # 1. Sort by time to ensure consecutive processing works correctly
-                l_objs.sort(key=lambda x: x.t)
-
-                # 2. Compute Smoothed "Moving Averages" for every point
-                smoothed_pos = []
-                smoothed_quat = []
-
-                for i, current_obj in enumerate(l_objs):
-                    # Find all objects within the time window [t_current - window, t_current]
-                    window_objs = [
-                        o for o in l_objs 
-                        if current_obj.t - self.smoothing_window_duration <= o.t <= current_obj.t
-                    ]
-
-                    # --- Average Position ---
-                    avg_xyz = np.mean([o.center_xyz for o in window_objs], axis=0)
-                    smoothed_pos.append(avg_xyz)
-
-                    # --- Average Quaternion ---
-                    # Naive averaging of quaternions: Sum and normalize. 
-                    # (Sufficient for stability checks where rotations are clustered)
-                    if current_obj.quaternion is not None:
-                        # Collect valid quaternions in the window
-                        valid_quats = [o.quaternion for o in window_objs if o.quaternion is not None]
-                        if valid_quats:
-                            sum_q = np.sum(valid_quats, axis=0)
-                            norm = np.linalg.norm(sum_q)
-                            if norm > 0:
-                                avg_q = sum_q / norm
-                                smoothed_quat.append(avg_q)
-                            else:
-                                smoothed_quat.append(current_obj.quaternion)
-                        else:
-                            smoothed_quat.append(None)
-                    else:
-                        smoothed_quat.append(None)
-
-                # 3. Calculate Displacement between *Consecutive Smoothed Points*
-                pos_displacement = 0.0
-                quaternion_displacement = 0.0
-
-                for i in range(1, len(l_objs)):
-                    # Position Distance
-                    pos_displacement += np.linalg.norm(
-                        smoothed_pos[i] - smoothed_pos[i-1]
-                    )
-
-                    # Quaternion Distance
-                    if smoothed_quat[i] is not None and smoothed_quat[i-1] is not None:
-                        quaternion_displacement += np.linalg.norm(
-                            smoothed_quat[i] - smoothed_quat[i-1]
-                        )
-
-                # 4. Check Presence / Time Gaps (Existing Logic)
-                is_present = True
-                
-                # Check A: Has it been seen recently?
-                if t - l_objs[-1].t >= self.presence_duration_threshold:
-                    is_present = False
-                
-                # Check B: Are there gaps within the buffer?
-                for i in range(1, len(l_objs)):
-                    dt = l_objs[i].t - l_objs[i - 1].t
-                    if dt > self.absence_duration_tolerance:
-                        is_present = False
-                        break
-                
-                # 5. Final Threshold Check
-                pos_disp_check = pos_displacement < self.stability_thresholds[obj_type]['position']
-                q_disp_check = quaternion_displacement < self.stability_thresholds[obj_type]['quaternion']
-                
-                # Note: We return the *last raw object* (l_objs[-1]), 
-                # not the smoothed average, as the detection result.
-                if pos_disp_check and q_disp_check and is_present:
-                    detected_objects.append(l_objs[-1])
-
-        return detected_objects
     
     def draw_annotated_shape_contour(
         self, frame: arr, contour_info: ContourInfo
@@ -424,59 +304,46 @@ class Detector:
             Tuple of (processed frame, list of ContourInfo)
         """
         frame, frame_hsv = self.process_img_msg(img_msg)
+        segmentations = np.zeros(frame.shape, dtype=np.uint8)
+        
 
         calibrated = self.mapper.ensure_valid_mapping(frame)
         if not calibrated:
             self.logger.warning("Mapper not calibrated yet. Cannot perceive objects.")
-            return frame, []
-
-        color = 'orange'
-
-        mask = self.filter_color(frame_hsv, color)
-        contours = self._get_contours(mask)
+            return frame, [], segmentations
 
         contour_infos = []
-        for contour in contours:
-            contour_info = self._process_contour(contour)
-            if contour_info is not None:
-                contour_infos.append(contour_info)
+        overlap_count = np.zeros(frame.shape[:2], dtype=np.uint8)
+        for color in self.hsv_limits.keys():
+            mask = self.filter_color(frame_hsv, color)
+            contours = self._get_contours(mask)
 
-        self.curr_frame_idx += 1
-
-        return frame, contour_infos
-
-    def detect_objects(self, img_msg) -> list[Object]:
-        """
-        Full detection pipeline (for backward compatibility).
-        Perceives, buffers, clusters, and detects objects.
+            for contour in contours:
+                contour_info = self._process_contour(contour)
+                if contour_info is not None:
+                    contour_info.color = color
+                    contour_infos.append(contour_info)
+            
+            rgb_color = None
+            if color == Color.RED:
+                rgb_color = self.red
+            elif color == Color.GREEN:
+                rgb_color = self.green
+            elif color == Color.BLUE:
+                rgb_color = self.blue
+            elif color == Color.YELLOW:
+                rgb_color = self.yellow
+            elif color == Color.ORANGE:
+                rgb_color = self.orange
+            else:
+                self.logger.warning(f"Unknown color '{color}' for annotation.")
+                rgb_color = (0, 0, 0)
+            segmentations[mask > 0] = rgb_color
+            
+            overlap_count += (mask > 0).astype(np.uint8)
         
-        NOTE: this method is deprecated and is currently unused.
-        """
-        frame, frame_hsv = self.process_img_msg(img_msg)
-
-        calibrated = self.mapper.ensure_valid_mapping(frame)
-        if not calibrated:
-            self.logger.warning("Mapper not calibrated yet. Cannot detect objects.")
-            return []
-
-        color = 'orange'
-
-        # Perceive objects
-        mask = self.filter_color(frame_hsv, color)
-        contours = self._get_contours(mask)
-        for contour in contours:
-            contour_info = self._process_contour(contour)
-            if contour_info is None:
-                continue
-
-            self._update_buffers([contour_info])
-            self.draw_annotated_shape_contour(frame, contour_info)
-
-        # Detect objects (via clustering)
-        for obj_type in ObjectType:
-            self._cluster_bufferred_objects(obj_type)
-        detected_objects: list[Object] = self._detect()
+        segmentations[overlap_count > 1] = self.white
 
         self.curr_frame_idx += 1
 
-        return detected_objects
+        return frame, contour_infos, segmentations

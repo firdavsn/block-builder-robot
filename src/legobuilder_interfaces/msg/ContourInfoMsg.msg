@@ -6,6 +6,7 @@ int32 frame_idx
 # Shape type constants
 int32 CIRCLE=0
 int32 RECTANGLE=1
+int32 BLOCK=2
 int32 shape_type
 
 # Common fields - world coordinates
@@ -20,3 +21,11 @@ int32 length_px
 int32 width_px
 float32 angle  # radians
 geometry_msgs/Quaternion quaternion
+
+# Color constants
+int32 ORANGE = 0
+int32 YELLOW = 1
+int32 BLUE = 2
+int32 GREEN = 3
+int32 RED = 4
+int32 color

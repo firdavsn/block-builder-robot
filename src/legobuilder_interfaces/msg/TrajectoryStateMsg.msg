@@ -6,8 +6,8 @@ int32 MODE_Q=1
 int32 mode
 
 # Joint space (q values - computed by brain via IK)
-float64[3] q   # final joint angles
-float64[3] qd  # final joint velocities
+float64[6] q   # final joint angles
+float64[6] qd  # final joint velocities
 
 # Cartesian space (for reference)
 geometry_msgs/Point p   # final position

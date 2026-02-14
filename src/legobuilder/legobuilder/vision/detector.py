@@ -13,12 +13,13 @@ from geometry_msgs.msg  import Point, Pose, Quaternion
 
 from legobuilder.vision.detection import Detector, DetectorConfig
 from legobuilder.config import HEARTBEAT_RATE, HEARTBEAT_TIMEOUT
-from legobuilder_interfaces.msg import DetectedObject, ObjectArray, ContourInfoMsg, ContourInfoArray
-from legobuilder.vision.schemas import (
+from legobuilder_interfaces.msg import ContourInfoMsg, ContourInfoArray
+from legobuilder.schemas import (
     ContourInfo,
     CircleContourInfo,
     RectangleContourInfo,
-    Object, ObjectType
+    Object, ObjectType,
+    Color
 )
 from std_msgs.msg import Header, Bool
 
@@ -48,11 +49,9 @@ class DetectorNode(Node):
 
         ### Publishers ###
         self.pubraw = self.create_publisher(Image, name+'/raw',       3)
-        self.pubrgb = self.create_publisher(Image, name+'/annotated', 3)
-        self.pubbin = self.create_publisher(Image, name+'/binary',    3)
-
-        # Create a publisher to send object info (for backward compatibility)
-        self.pub_objects = self.create_publisher(ObjectArray, name+'/detected_objects', 10)
+        self.pubann = self.create_publisher(Image, name+'/annotated', 3)
+        # self.pubbin = self.create_publisher(Image, name+'/binary',    3)
+        self.pubseg = self.create_publisher(Image, name+'/segmentations', 3)
 
         # Create a publisher to send raw contour info to brain
         self.pub_contours = self.create_publisher(ContourInfoArray, name+'/contour_info', 10)
@@ -134,6 +133,7 @@ class DetectorNode(Node):
             contour_msg = ContourInfoMsg()
             contour_msg.timestamp = ci.t
             contour_msg.frame_idx = ci.frame_idx
+            contour_msg.color = ci.color.value
 
             if ci.is_circle:
                 contour_msg.shape_type = ContourInfoMsg.CIRCLE
@@ -162,10 +162,9 @@ class DetectorNode(Node):
     # Process the image (detect the ball).
     def process(self, msg):
         raw_frame, raw_frame_hsv = self.detector.process_img_msg(msg)
-        binary = self.detector.filter_color(raw_frame_hsv, 'orange')
         
         # Perceive objects (no buffering/clustering/detection)
-        frame, contour_infos = self.detector.perceive(msg)
+        frame, contour_infos, segmentations = self.detector.perceive(msg)
 
         # Publish raw contour info to brain
         contour_msg = self._create_contour_info_msg(contour_infos)
@@ -180,10 +179,15 @@ class DetectorNode(Node):
         self.pubraw.publish(self.bridge.cv2_to_imgmsg(raw_frame, "rgb8"))
 
         # Convert the frame back into a ROS image and republish.
-        self.pubrgb.publish(self.bridge.cv2_to_imgmsg(frame, "rgb8"))
+        self.pubann.publish(self.bridge.cv2_to_imgmsg(frame, "rgb8"))
 
         # Also publish the binary (black/white) image.
-        self.pubbin.publish(self.bridge.cv2_to_imgmsg(binary))
+        # binary = self.detector.filter_color(raw_frame_hsv, Color.ORANGE)
+        # self.pubbin.publish(self.bridge.cv2_to_imgmsg(binary))
+        
+        # Publish the segmentations image.
+        self.pubseg.publish(self.bridge.cv2_to_imgmsg(segmentations, "rgb8"))
+        
 
 
 def main(args=None):

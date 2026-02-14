@@ -7,7 +7,7 @@ import numpy as np
 from collections import defaultdict
 from sklearn.cluster import DBSCAN
 
-from legobuilder.vision.schemas import ObjectType, Object
+from legobuilder.schemas import ObjectType, Object
 
 from legobuilder.config import (
     BUFFER_DURATION,
@@ -97,9 +97,7 @@ class ObjectProcessor:
         """
         Detect stable objects from the buffer.
         Uses temporal smoothing and stability thresholds.
-
-        Returns:
-            List of detected Object instances
+        Returns the top 7 most stable objects per type.
         """
         t = self.get_t()
 
@@ -110,6 +108,9 @@ class ObjectProcessor:
             for b_obj in b_objs:
                 if b_obj.obj_label is not None:
                     label_to_buffered[b_obj.obj_label].append(b_obj)
+
+            # Store candidates for this specific type to rank them later
+            type_candidates = []
 
             for label, l_objs in label_to_buffered.items():
                 # 1. Sort by time to ensure consecutive processing works correctly
@@ -170,18 +171,32 @@ class ObjectProcessor:
                     is_present = False
 
                 # Check B: Are there gaps within the buffer?
-                for i in range(1, len(l_objs)):
-                    dt = l_objs[i].t - l_objs[i - 1].t
-                    if dt > self.absence_duration_tolerance:
-                        is_present = False
-                        break
+                if is_present:
+                    for i in range(1, len(l_objs)):
+                        dt = l_objs[i].t - l_objs[i - 1].t
+                        if dt > self.absence_duration_tolerance:
+                            is_present = False
+                            break
 
                 # 5. Final Threshold Check
                 pos_disp_check = pos_displacement < self.stability_thresholds[obj_type]['position']
                 q_disp_check = quaternion_displacement < self.stability_thresholds[obj_type]['quaternion']
 
                 if pos_disp_check and q_disp_check and is_present:
-                    detected_objects.append(l_objs[-1])
+                    # Instead of appending directly, store with displacement score
+                    type_candidates.append({
+                        'obj': l_objs[-1],
+                        'displacement': pos_displacement
+                    })
+
+            # --- 6. Ranking and Slicing (Top 7) ---
+            # Sort by displacement ascending (lowest displacement = most stable)
+            type_candidates.sort(key=lambda x: x['displacement'])
+            
+            # Select the top max_items and add to the final list
+            max_items = self.clustering_settings[obj_type]['max_items']
+            for candidate in type_candidates[:max_items]:
+                detected_objects.append(candidate['obj'])
 
         return detected_objects
 

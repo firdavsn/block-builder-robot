@@ -16,12 +16,9 @@ find_package(std_msgs REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
-  "msg/DetectedObject.msg"
-  "msg/ObjectArray.msg"
   "msg/ContourInfoMsg.msg"
   "msg/ContourInfoArray.msg"
   "msg/TrajectoryStateMsg.msg"
-  "msg/TrajectoryStateArray.msg"
   "msg/TrajectoryCommandMsg.msg"
   "msg/TrajectoryCompleteMsg.msg"
   "msg/ContactMsg.msg"

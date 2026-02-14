@@ -10,10 +10,14 @@ import xacro
 
 from ament_index_python.packages import get_package_share_directory as pkgdir
 
+
 from launch                            import LaunchDescription
-from launch.actions                    import Shutdown
+from launch.actions                    import Shutdown, IncludeLaunchDescription
 from launch_ros.actions                import Node
-    
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+
+CAMERA_TYPE = 'depth'  # depth, regular
+
 FOCUS = 0
 AUTO_FOCUS = False
 EXPOSURE = 120
@@ -34,8 +38,8 @@ def generate_launch_description():
     ######################################################################
     # PREPARE THE LAUNCH ELEMENTS
 
-    # Configure the USB camera node
-    node_usbcam = Node(
+    # Regular
+    node_cam_reg = Node(    
         name       = 'usb_cam', 
         package    = 'usb_cam',
         executable = 'usb_cam_node_exe',
@@ -58,7 +62,39 @@ def generate_launch_description():
                       {'white_balance':      WHITE_BALANCE},
                       {'autofocus':    AUTO_FOCUS},
                       {'focus':        FOCUS},
-                      ])
+                      ]
+    )
+    
+    # Depth
+    rsfile = os.path.join(pkgdir('realsense2_camera'), 'launch/rs_launch.py')
+    rsargs = {'camera_name':             'camera',  # camera unique name
+              'depth_module.profile':    '640,480,30',   # depth W, H, FPS
+              'rgb_camera.profile':      '640,480,30',   # color W, H, FPS
+              'enable_color':            'true',    # enable color stream
+              'enable_infra1':           'false',   # enable infra1 stream
+              'enable_infra2':           'false',   # enable infra2 stream
+              'enable_depth':            'true',    # enable depth stream
+              'align_depth.enable':      'false',   # enabled aligned depth
+              'pointcloud.enable':       'false',   # Turn on point cloud
+              'allow_no_texture_points': 'true'}    # All points without texture
+    node_cam_depth = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(rsfile),
+        launch_arguments=rsargs.items())
+
+    # Select the camera node and remappings based on the CAMERA_TYPE
+    node_cam = None
+    remappings = None
+    if CAMERA_TYPE == 'depth':
+        node_cam = node_cam_depth
+        remappings = [
+            ('/image_raw', '/camera/camera/color/image_raw'),
+            ('/depth_image_raw', '/camera/camera/depth/image_raw')
+        ]
+    elif CAMERA_TYPE == 'regular':
+        node_cam = node_cam_reg
+        remappings = [('/image_raw', '/usb_cam/image_raw')]
+    else:
+        raise ValueError(f"Invalid CAMERA_TYPE: {CAMERA_TYPE}.")
 
     # Configure the camera detector node
     node_camera_detector = Node(
@@ -66,15 +102,13 @@ def generate_launch_description():
         package    = 'legobuilder',
         executable = 'detector',
         output     = 'screen',
-        remappings = [('/image_raw', '/usb_cam/image_raw')])
+        remappings = remappings
+    )
 
     ######################################################################
     # COMBINE THE ELEMENTS INTO ONE LIST
-    
-    # Return the description, built as a python list.
-    return LaunchDescription([
 
-        # Start the nodes.
-        node_usbcam,
+    return LaunchDescription([
+        node_cam,
         node_camera_detector,
     ])

@@ -3,7 +3,8 @@ Brain node for legobuilder.
 Central coordinator between perception (Detector) and action (Manipulator).
 Focused on ROS management: subscriptions, publishers, heartbeats.
 """
-
+    
+from collections import defaultdict
 import rclpy
 import numpy as np
 from rclpy.node import Node
@@ -14,7 +15,6 @@ from std_msgs.msg import Header, Bool
 from legobuilder_interfaces.msg import (
     ContourInfoArray,
     TrajectoryStateMsg,
-    TrajectoryStateArray,
     TrajectoryCommandMsg,
     TrajectoryCompleteMsg,
     ContactMsg,
@@ -25,15 +25,14 @@ from legobuilder.kinematics.kinematic_chain import KinematicChain
 
 from legobuilder.config import (
     Q_READY,
+    JOINT_NAMES,
     DURATION,
     COLLISION_WAIT_DURATION,
     HEARTBEAT_RATE,
     HEARTBEAT_TIMEOUT,
 )
 from legobuilder.brain.process import BrainProcessor
-
-
-JOINT_NAMES = ["base", "shoulder", "elbow"]
+from legobuilder.schemas import ObjectType, Object
 
 
 class BrainNode(Node):
@@ -158,7 +157,7 @@ class BrainNode(Node):
         recovery_state = TrajectoryState(
             mode=P_OR_Q.Q,
             q=Q_READY.copy(),
-            qd=np.zeros(3),
+            qd=np.zeros(len(JOINT_NAMES)),
             min_duration=DURATION,
             delay_before=COLLISION_WAIT_DURATION,
             delay_after=0.0,
@@ -180,8 +179,8 @@ class BrainNode(Node):
         if self.executing_trajectory:
             return
 
-        if not self.is_manipulator_online:
-            return
+        # if not self.is_manipulator_online:
+        #     return
 
         # Process contours through the pipeline
         trajectory_states = self._process_contours(msg.contours)
@@ -215,6 +214,17 @@ class BrainNode(Node):
             return None
 
         self.logger.info(f"Detected {len(detected_objects)} stable objects")
+        
+        # Print number of each type of block detected
+        type_counts = defaultdict(int)
+        for obj in detected_objects:
+            type_counts[obj.obj_type] += 1
+        for obj_type, count in type_counts.items():
+            self.logger.info(f"  {obj_type.name}: {count}")
+
+        # TODO REMOVE - FOR TESTING ONLY
+        if not self.is_manipulator_online:
+            return None
 
         # Step 3: Plan trajectory
         trajectory_states = self.processor.plan_trajectory(detected_objects)
@@ -250,8 +260,8 @@ class BrainNode(Node):
             state_msg.mode = TrajectoryStateMsg.MODE_Q if state.mode == P_OR_Q.Q else TrajectoryStateMsg.MODE_P
 
             # Joint space (ensure float values for ROS message)
-            state_msg.q = [float(x) for x in state.q] if state.q is not None else [0.0, 0.0, 0.0]
-            state_msg.qd = [float(x) for x in state.qd] if state.qd is not None else [0.0, 0.0, 0.0]
+            state_msg.q = [float(x) for x in state.q] if state.q is not None else [0.0] * len(JOINT_NAMES)
+            state_msg.qd = [float(x) for x in state.qd] if state.qd is not None else [0.0] * len(JOINT_NAMES)
 
             # Cartesian space
             if state.p is not None:

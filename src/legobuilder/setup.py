@@ -1,5 +1,7 @@
 from setuptools import find_packages, setup
 from glob import glob
+from os.path    import isdir
+
 
 package_name = 'legobuilder'
 
@@ -11,7 +13,17 @@ otherfiles = [
     ('share/' + package_name + '/launch', glob('launch/*')),
     ('share/' + package_name + '/rviz',   glob('rviz/*')),
     ('share/' + package_name + '/urdf',  glob('urdf/*')),
+    ('share/' + package_name + '/meshes', glob('meshes/*')),
 ]
+
+folders = ['launch', 'rviz', 'urdf', 'meshes']
+otherfiles = []
+for topfolder in folders:
+    for folder in [topfolder] + \
+        [f for f in glob(topfolder+'/**/*', recursive=True) if isdir(f)]:
+        # Grab the files in this folder and append to the mapping.
+        files = [f for f in glob(folder+'/*') if not isdir(f)]
+        otherfiles.append(('share/' + package_name + '/' + folder, files))
 
 
 setup(
