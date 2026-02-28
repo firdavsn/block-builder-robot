@@ -9,7 +9,7 @@ import numpy as np
 from legobuilder_interfaces.msg import ContourInfoMsg
 
 from legobuilder.schemas import ObjectType, Object
-from legobuilder.kinematics.trajectory import TrajectoryState, P_OR_Q
+from legobuilder.kinematics.trajectory import TrajectoryState
 from legobuilder.kinematics.kinematic_chain import NRIKinConfig
 
 from legobuilder.brain.object_proc import ObjectProcessor
@@ -23,16 +23,16 @@ class BrainProcessor:
     and kinematic computations.
     """
 
-    def __init__(self, logger, get_t_func, chain):
+    def __init__(self, logger, get_t_func, block_manipulator):
         """
         Args:
             logger: ROS logger for logging messages
             get_t_func: Function that returns current time in seconds
-            chain: KinematicChain instance for kinematics
+            block_manipulator: BlockManipulator instance for kinematics
         """
         self.logger = logger
         self.get_t = get_t_func
-        self.chain = chain
+        self.block_manipulator = block_manipulator
 
         # Initialize sub-processors
         self.object_processor = ObjectProcessor(logger, get_t_func)
@@ -128,20 +128,24 @@ class BrainProcessor:
         Returns:
             Same list with q, p, qd fields populated
         """
-        for state in trajectory_states:
-            if state.mode == P_OR_Q.P and state.q is None:
-                state.q = self.chain.ikin(NRIKinConfig(p_desired=state.p))[0]
-                # Also compute p from q if needed
-                if state.p is None and state.q is not None:
-                    state.p = self.chain.fkin(state.q)[0]
-            elif state.mode == P_OR_Q.Q and state.p is None and state.q is not None:
-                state.p = self.chain.fkin(state.q)[0]
-
+        if not trajectory_states:
+            return []
+        
+        # prev_state = trajectory_states[0]
+        for i, state in enumerate(trajectory_states):
+            
+            manipulator_state = state.final_state
+            if manipulator_state.q is None:
+                # Compute IK to get q for desired p and o
+                q, qd = self.block_manipulator.ikin(manipulator_state)
+                manipulator_state.q = q
+            
             # Convert velocity if needed
-            if state.pd is not None and state.qd is None and state.q is not None:
-                _, _, Jv, _ = self.chain.fkin(state.q)
-                state.qd = np.linalg.pinv(Jv) @ state.pd
-            elif state.qd is None:
-                state.qd = np.zeros(3)
+            if manipulator_state.v is not None and manipulator_state.qd is None:
+                # Convert pd to qd using the Jacobian
+                _, Jv, Jw = self.block_manipulator.fkin(manipulator_state.q)
+                qd = np.linalg.pinv(Jv) @ manipulator_state.v
+                manipulator_state.qd = qd
+            prev_state = state
 
         return trajectory_states

@@ -8,12 +8,13 @@ import rclpy
 import cv_bridge
 
 from rclpy.node         import Node
-from sensor_msgs.msg    import Image
+from sensor_msgs.msg    import Image, CameraInfo, PointCloud2, PointField
 from geometry_msgs.msg  import Point, Pose, Quaternion
 
 from legobuilder.vision.detection import Detector, DetectorConfig
-from legobuilder.config import HEARTBEAT_RATE, HEARTBEAT_TIMEOUT
-from legobuilder_interfaces.msg import ContourInfoMsg, ContourInfoArray
+from legobuilder.vision.world_map import WorldMap
+from legobuilder.config import HEARTBEAT_RATE, HEARTBEAT_TIMEOUT, WorldMapConfig
+from legobuilder_interfaces.msg import ContourInfoMsg, ContourInfoArray, ScanRequestMsg
 from legobuilder.schemas import (
     ContourInfo,
     CircleContourInfo,
@@ -76,6 +77,27 @@ class DetectorNode(Node):
         self.sub = self.create_subscription(
             Image, '/image_raw', self.process, 1)
 
+        # ── 3D World Mapping ──────────────────────────────────────────
+        # self.world_map = WorldMap(WorldMapConfig(), logger=self.logger)
+
+        # # End-effector depth camera subscribers (cache latest frames)
+        # self._ee_depth = None
+        # self._ee_color = None
+        # self._ee_camera_info_received = False
+        # self.create_subscription(
+        #     Image, '/ee_cam/depth/image_raw', self._recv_ee_depth, 1)
+        # self.create_subscription(
+        #     Image, '/ee_cam/color/image_raw', self._recv_ee_color, 1)
+        # self.create_subscription(
+        #     CameraInfo, '/ee_cam/depth/camera_info', self._recv_ee_camera_info, 1)
+
+        # # Scan request from brain (contains camera pose)
+        # self.create_subscription(
+        #     ScanRequestMsg, 'brain/scan_request', self._recv_scan_request, 10)
+
+        # # Publish accumulated 3D map
+        # self.pub_world_map = self.create_publisher(PointCloud2, name + '/world_map', 1)
+
         # Report.
         self.logger.info("Ball detector running...")
         
@@ -88,6 +110,9 @@ class DetectorNode(Node):
         was_online = self.is_brain_online
         self.is_brain_online = True
         self.brain_last_seen = self.get_t()
+        self.logger.debug(
+            f"[RECV brain/heartbeat] t={self.brain_last_seen:.4f}"
+        )
         if not was_online:
             self.logger.info("Brain is now online")
 
@@ -96,6 +121,10 @@ class DetectorNode(Node):
         was_online = self.is_manipulator_online
         self.is_manipulator_online = True
         self.manipulator_last_seen = self.get_t()
+        self.logger.debug(
+            f"[RECV manipulator/heartbeat]"
+            f" t={self.manipulator_last_seen:.4f}"
+        )
         if not was_online:
             self.logger.info("Manipulator is now online")
 
@@ -105,6 +134,7 @@ class DetectorNode(Node):
 
         # Publish our heartbeat
         self.pub_heartbeat.publish(Bool(data=True))
+        self.logger.debug(f"[PUB detector/heartbeat] t={t:.4f}")
 
         # Check for timed-out nodes
         if self.is_brain_online and self.brain_last_seen is not None:
@@ -161,6 +191,7 @@ class DetectorNode(Node):
 
     # Process the image (detect the ball).
     def process(self, msg):
+        self.logger.debug("[RECV /image_raw] frame processing started")
         raw_frame, raw_frame_hsv = self.detector.process_img_msg(msg)
         
         # Perceive objects (no buffering/clustering/detection)
@@ -169,7 +200,10 @@ class DetectorNode(Node):
         # Publish raw contour info to brain
         contour_msg = self._create_contour_info_msg(contour_infos)
         self.pub_contours.publish(contour_msg)
-        # self.logger.info(f"Published {len(contour_infos)} contour infos")
+        self.logger.debug(
+            f"[PUB detector/contour_info]"
+            f" n_contours={len(contour_infos)}"
+        )
 
         # Draw annotations on frame
         for ci in contour_infos:
@@ -177,9 +211,11 @@ class DetectorNode(Node):
 
         # Publish raw (unprocessed) image
         self.pubraw.publish(self.bridge.cv2_to_imgmsg(raw_frame, "rgb8"))
+        self.logger.debug("[PUB detector/raw]")
 
         # Convert the frame back into a ROS image and republish.
         self.pubann.publish(self.bridge.cv2_to_imgmsg(frame, "rgb8"))
+        self.logger.debug("[PUB detector/annotated]")
 
         # Also publish the binary (black/white) image.
         # binary = self.detector.filter_color(raw_frame_hsv, Color.ORANGE)
@@ -187,7 +223,85 @@ class DetectorNode(Node):
         
         # Publish the segmentations image.
         self.pubseg.publish(self.bridge.cv2_to_imgmsg(segmentations, "rgb8"))
+        self.logger.debug("[PUB detector/segmentations]")
         
+
+
+    # ── 3D World Mapping Callbacks ──────────────────────────────────
+
+    def _recv_ee_depth(self, msg: Image):
+        """Cache the latest end-effector depth image."""
+        self._ee_depth = self.bridge.imgmsg_to_cv2(msg, desired_encoding='passthrough')
+
+    def _recv_ee_color(self, msg: Image):
+        """Cache the latest end-effector color image."""
+        self._ee_color = self.bridge.imgmsg_to_cv2(msg, desired_encoding='rgb8')
+
+    def _recv_ee_camera_info(self, msg: CameraInfo):
+        """Update WorldMap intrinsics from CameraInfo (called once)."""
+        if not self._ee_camera_info_received:
+            self.world_map.update_intrinsics_from_camera_info(msg)
+            self._ee_camera_info_received = True
+
+    def _recv_scan_request(self, msg: ScanRequestMsg):
+        """
+        Handle a scan request from the brain.
+
+        Integrates the latest cached depth frame into the world map
+        using the camera pose provided by the brain (computed via FK).
+        """
+        if self._ee_depth is None:
+            self.logger.warn(
+                f"[RECV brain/scan_request] id={msg.request_id} — "
+                "no depth image available, skipping"
+            )
+            return
+
+        self.logger.info(
+            f"[RECV brain/scan_request] id={msg.request_id} — "
+            "integrating depth frame into world map"
+        )
+        
+        T_world_camera = np.array(msg.camera_to_world).reshape(4, 4)
+        self.world_map.integrate(
+            self._ee_depth, T_world_camera, color_image=self._ee_color
+        )
+
+        self._publish_world_map()
+        self.logger.info(
+            f"[RECV brain/scan_request] id={msg.request_id} — "
+            f"integrated frame {self.world_map.frame_count}"
+        )
+
+    def _publish_world_map(self):
+        """Publish the accumulated 3D map as a PointCloud2 message."""
+        if not self.world_map.has_data:
+            return
+
+        points = self.world_map.get_numpy_points(remove_outliers=True)
+        if len(points) == 0:
+            return
+
+        msg = PointCloud2()
+        msg.header.stamp = self.clock.now().to_msg()
+        msg.header.frame_id = 'world'
+        msg.height = 1
+        msg.width = len(points)
+        msg.fields = [
+            PointField(name='x', offset=0, datatype=PointField.FLOAT32, count=1),
+            PointField(name='y', offset=4, datatype=PointField.FLOAT32, count=1),
+            PointField(name='z', offset=8, datatype=PointField.FLOAT32, count=1),
+        ]
+        msg.is_bigendian = False
+        msg.point_step = 12  # 3 * float32
+        msg.row_step = msg.point_step * msg.width
+        msg.is_dense = True
+        msg.data = points.astype(np.float32).tobytes()
+
+        self.pub_world_map.publish(msg)
+        self.logger.debug(
+            f"[PUB detector/world_map] {len(points)} points"
+        )
 
 
 def main(args=None):

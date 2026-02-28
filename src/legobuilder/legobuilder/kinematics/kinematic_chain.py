@@ -4,7 +4,7 @@ import enum
 import rclpy
 import numpy as np
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from std_msgs.msg import String
@@ -98,7 +98,6 @@ def _parse_urdf(node, html, baseframe, tipframe):
 
     return chain
 
-
 def _damped_pinv(J: np.ndarray, gamma: float = 0.001) -> np.ndarray:
     """Damped pseudo-inverse via SVD."""
     U, S, Vt = np.linalg.svd(J)
@@ -122,12 +121,13 @@ class IKinConfig:
 @dataclass
 class NRIKinConfig(IKinConfig):
     """Newton-Raphson iterative IK configuration."""
-    p_desired: np.ndarray
-    q_guess: np.ndarray = None
+    x_desired: np.ndarray
+    q_guess: np.ndarray = field(default_factory=lambda: Q_READY.copy())
     max_iter: int = IK_MAX_ITERATIONS
     tolerance: float = IK_TOLERANCE
     sim_dt: float = IK_SIM_DT
     gamma: float = 0.001
+    fkin_packager: callable = None # Function that takes q and returns (x, J) for IK error and Jacobian
 
 
 @dataclass
@@ -249,9 +249,40 @@ class KinematicChain:
 
         return (ptip, Rtip, Jv, Jw)
 
+    def fkin_all(self, q):
+        """
+        Like fkin(), but also returns intermediate joint positions.
+
+        Args:
+            q: Joint angles/positions array
+
+        Returns:
+            dict mapping joint name -> 3D world position (for each active DOF)
+        """
+        if len(q) != self.dofs:
+            _error(self.node, "Given %d joint angles, expected %d" % (len(q), self.dofs))
+
+        joint_positions = {}
+        T = Teye()
+
+        for step in self.chain:
+            if step.type is JointType.REVOLUTE:
+                T = T @ step.Tshift @ T_from_Rp(Rotn(step.nlocal, q[step.dof]), pzero())
+            elif step.type is JointType.LINEAR:
+                T = T @ step.Tshift @ T_from_Rp(Reye(), step.nlocal * q[step.dof])
+            else:
+                T = T @ step.Tshift
+
+            if step.type != JointType.FIXED:
+                joint_positions[step.name] = p_from_T(T)
+
+        return joint_positions
+
     def ikin(self, config: IKinConfig) -> tuple[np.ndarray, np.ndarray]:
         """Inverse kinematics dispatcher. Returns (q, qd)."""
         if isinstance(config, NRIKinConfig):
+            if not config.fkin_packager:
+                config.fkin_packager = lambda q: (self.fkin(q)[0], self.fkin(q)[2]) # Default to using position and linear Jacobian
             return self._nr_ikin(config)
         elif isinstance(config, VInvIKinConfig):
             return self._velocity_ikin(config)
@@ -259,18 +290,18 @@ class KinematicChain:
 
     def _nr_ikin(self, config: NRIKinConfig) -> tuple[np.ndarray, np.ndarray]:
         """Newton-Raphson iterative IK solver."""
-        q = config.q_guess.copy() if config.q_guess is not None else Q_READY.copy()
-        (p, R, Jv, Jw) = self.fkin(q)
-        e = config.p_desired - p
+        q = config.q_guess.copy()
+        p, J = config.fkin_packager(q)
+        e = config.x_desired - p
         iter_ = 0
         while np.linalg.norm(e) > config.tolerance:
             if iter_ > config.max_iter:
                 _info(self.node, "IK did not converge")
                 return q, np.zeros_like(q)
-            qd = _damped_pinv(Jv, config.gamma) @ e
+            qd = _damped_pinv(J, config.gamma) @ e
             q = q + qd * config.sim_dt
-            (p, R, Jv, Jw) = self.fkin(q)
-            e = config.p_desired - p
+            p, J = config.fkin_packager(q)
+            e = config.x_desired - p
             iter_ += 1
         return q, np.zeros_like(q)
 

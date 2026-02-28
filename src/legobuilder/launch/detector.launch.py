@@ -16,17 +16,29 @@ from launch.actions                    import Shutdown, IncludeLaunchDescription
 from launch_ros.actions                import Node
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 
-CAMERA_TYPE = 'depth'  # depth, regular
+INCLUDE_EE_DEPTH = False
+
+# FOCUS = 0
+# AUTO_FOCUS = False
+# EXPOSURE = 120
+# AUTO_EXPOSURE = False
+# GAIN = 23
+# WHITE_BALANCE = 2833
+# AUTOWHITEBALANCE = False # 0=OFF, 1=ON
+# BRIGHTNESS = 176
+# CONTRAST = 0
+# SATURATION = 255
+# SHARPNESS = 255
 
 FOCUS = 0
 AUTO_FOCUS = False
-EXPOSURE = 120
+EXPOSURE = 90
 AUTO_EXPOSURE = False
-GAIN = 23
-WHITE_BALANCE = 2833
+GAIN = 81
+WHITE_BALANCE = 3488
 AUTOWHITEBALANCE = False # 0=OFF, 1=ON
-BRIGHTNESS = 176
-CONTRAST = 0
+BRIGHTNESS = 28
+CONTRAST = 182
 SATURATION = 255
 SHARPNESS = 255
 
@@ -46,13 +58,14 @@ def generate_launch_description():
         namespace  = 'usb_cam',
         output     = 'screen',
         parameters = [{'camera_name':  'logitech'},
-                      {'video_device': '/dev/video0'},
+                      {'camera_info_url': '/home/robot/.ros/camera_info/logitech.yaml'},
+                      {'video_device': '/dev/video0' if not INCLUDE_EE_DEPTH else '/dev/video6'},
                       {'pixel_format': 'yuyv2rgb'},
-                      {'image_width':  640},
-                      {'image_height': 480},
+                      {'image_width':  1920},
+                      {'image_height': 1080},
                       {'framerate':    15.0},
                       {'brightness':   BRIGHTNESS},
-                      {'constrast':    CONTRAST},
+                      {'contrast':     CONTRAST},
                       {'saturation':   SATURATION},
                       {'sharpness':    SHARPNESS},
                       {'gain':         GAIN},
@@ -68,8 +81,9 @@ def generate_launch_description():
     # Depth
     rsfile = os.path.join(pkgdir('realsense2_camera'), 'launch/rs_launch.py')
     rsargs = {'camera_name':             'camera',  # camera unique name
-              'depth_module.profile':    '640,480,30',   # depth W, H, FPS
-              'rgb_camera.profile':      '640,480,30',   # color W, H, FPS
+              'video_device':            '/dev/video0',  # depth camera device
+              'depth_module.profile':    '1280, 720, 30',   # depth W, H, FPS
+              'rgb_camera.profile':      '1280, 720, 30',   # color W, H, FPS
               'enable_color':            'true',    # enable color stream
               'enable_infra1':           'false',   # enable infra1 stream
               'enable_infra2':           'false',   # enable infra2 stream
@@ -83,18 +97,13 @@ def generate_launch_description():
 
     # Select the camera node and remappings based on the CAMERA_TYPE
     node_cam = None
-    remappings = None
-    if CAMERA_TYPE == 'depth':
-        node_cam = node_cam_depth
-        remappings = [
-            ('/image_raw', '/camera/camera/color/image_raw'),
-            ('/depth_image_raw', '/camera/camera/depth/image_raw')
-        ]
-    elif CAMERA_TYPE == 'regular':
-        node_cam = node_cam_reg
-        remappings = [('/image_raw', '/usb_cam/image_raw')]
-    else:
-        raise ValueError(f"Invalid CAMERA_TYPE: {CAMERA_TYPE}.")
+    remappings = [('/image_raw', '/usb_cam/image_raw')]
+    if INCLUDE_EE_DEPTH:
+        remappings.extend([
+            ('/ee_cam/color/image_raw', '/camera/camera/color/image_raw'),
+            ('/ee_cam/depth/image_raw', '/camera/camera/depth/color/points'),
+            # ('/ee_cam/depth/camera_info', '/camera/camera/depth/camera_info'),
+        ])
 
     # Configure the camera detector node
     node_camera_detector = Node(
@@ -102,13 +111,12 @@ def generate_launch_description():
         package    = 'legobuilder',
         executable = 'detector',
         output     = 'screen',
-        remappings = remappings
+        remappings = remappings,
     )
 
     ######################################################################
     # COMBINE THE ELEMENTS INTO ONE LIST
 
-    return LaunchDescription([
-        node_cam,
-        node_camera_detector,
-    ])
+    nodes = [node_cam_reg, node_camera_detector] + ([node_cam_depth] if INCLUDE_EE_DEPTH else [])
+
+    return LaunchDescription(nodes)

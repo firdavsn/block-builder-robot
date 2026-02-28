@@ -7,19 +7,19 @@ class WeightModel:
     """
     Multi-body gravity compensation model for 5-DOF robot arm with gripper as end-effector.
     """
-    # Motor masses (kg) — set these to your measured values
+    # Motor masses (kg) - set these to your measured values
     elbow_mass: float = 0.360 # X5-4
     wrist_tilt_mass: float = 0.330 # X5-1
 
     # Link masses (kg)
-    lowerarm_mass: float = 0.272
+    lowerarm_mass: float = 0.282  # ~ 10 more grams than upperarm
     upperarm_mass: float = 0.272
-    ee_mass: float = 0.32 + 0.330  # 0.2 (wrist bracket + gripper) + 0.33 (X5-1)
+    ee_mass: float = 0.12 + 0.345  # 0.15 (wrist bracket + gripper) + 0.345 (X5-1)
 
     # Center-of-mass distances along each link from proximal joint (m)
     lowerarm_com: float = 0.178   # midpoint of 0.3556
     upperarm_com: float = 0.152   # midpoint of 0.3048
-    ee_com: float = 0.06          # effective CoM of end effector assembly
+    ee_com: float = 0.1          # effective CoM of end effector assembly
 
     # Link lengths from URDF (m)
     lowerarm_length: float = 0.3556
@@ -41,15 +41,17 @@ class WeightModel:
     def __post_init__(self):
         # Compute how much mass each motor is responsible for lifting, and the corresponding torque coefficients.
         self.wrist_tilt_support = self.ee_mass
-        self.elbow_support = self.upperarm_mass + self.wrist_tilt_mass + self.wrist_tilt_support + (0.05) # TODO: figure out why 0.15 is needed
+        self.elbow_support = self.upperarm_mass + self.wrist_tilt_mass + self.wrist_tilt_support + (0.3) # TODO: figure out why 0.15 is needed
         self.shoulder_support = self.lowerarm_mass + self.elbow_mass + self.elbow_support
-        
-        # self._C1 = self.g * (
-        #     self.lowerarm_mass * self.lowerarm_com
-        #     + self.elbow_mass * self.lowerarm_length
-        # )
-        self._C1 = self.g * self.shoulder_support * self.lowerarm_length
-        self._C2 = self.g * self.elbow_support * self.upperarm_length
+
+        # Separate link's own mass (at CoM) from distal mass (at end of link)
+        distal_to_shoulder = self.shoulder_support - self.lowerarm_mass
+        distal_to_elbow = self.elbow_support - self.upperarm_mass
+
+        self._C1 = self.g * (self.lowerarm_mass * self.lowerarm_com
+                             + distal_to_shoulder * self.lowerarm_length)
+        self._C2 = self.g * (self.upperarm_mass * self.upperarm_com
+                             + distal_to_elbow * self.upperarm_length)
         self._C3 = self.g * self.wrist_tilt_support * self.ee_com
 
     def compute_gravity_torques(

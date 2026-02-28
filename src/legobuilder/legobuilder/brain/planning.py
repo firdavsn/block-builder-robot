@@ -4,11 +4,12 @@ Handles trajectory planning and waypoint generation.
 """
 
 import numpy as np
-from math import sqrt
+from math import sqrt, pi
 from copy import deepcopy
 
 from legobuilder.schemas import ObjectType, Object
-from legobuilder.kinematics.trajectory import TrajectoryState, P_OR_Q
+from legobuilder.kinematics.trajectory import TrajectoryState
+from legobuilder.kinematics.block_manipulator import ManipulatorState
 
 from legobuilder.config import (
     Q_READY,
@@ -122,11 +123,9 @@ class TrajectoryPlanner:
         mid_p[2] = height
         pd = compute_passthrough_velocity(mid_p, next_p, speed) if next_p is not None else None
         midpoint = TrajectoryState(
-            p=mid_p,
-            pd=pd,
+            final_state=ManipulatorState(p=mid_p, v=pd),
             min_duration=DURATION/2,
             delay_after=0.0,
-            mode=P_OR_Q.P,
         )
         return midpoint
 
@@ -145,128 +144,65 @@ class TrajectoryPlanner:
 
         states_to_add = []
         ready_state = TrajectoryState(
-            q=Q_READY.copy(),
+            final_state=ManipulatorState(q=Q_READY.copy(), qd=np.zeros(len(Q_READY))),
             min_duration=DURATION,
-            mode=P_OR_Q.Q,
         )
 
         num_objs = len(detected_objects)
         for obj_idx, obj in enumerate(detected_objects):
-            blocks = {}
             
             if obj.obj_type.is_block():
-                x, y, z = obj.center_xyz[0], obj.center_xyz[1], BLOCK_DIMS['thickness']
+                x, y, z = obj.center_xyz[0], obj.center_xyz[1], BLOCK_DIMS['thickness'] / 2
+                quaternion = obj.quaternion
                 self.logger.info(f"Planning trajectory for block at {x:.3f}, {y:.3f}, {z:.3f}")
 
                 if not is_point_reachable(np.array([x, y, z])):
                     self.logger.info("Block is not reachable, ignoring.")
                     continue
 
-                # First go to a position 5cm above the disk
+                # First go to a position 5cm above the block
                 approach_height = z + 0.05
                 p_approach = np.array([x, y, approach_height])
                 p_touch = np.array([x, y, z])
+                # Compute roll based on block orientation
+                roll = np.arctan2(2*(quaternion[3]*quaternion[2] + quaternion[0]*quaternion[1]), 1 - 2*(quaternion[1]**2 + quaternion[2]**2))
+                orientation = np.array([-pi, roll]) # tilt, roll
                 block_approach = TrajectoryState(
-                    p=p_approach,
-                    pd=compute_passthrough_velocity(p_approach, p_touch, magnitude=0.05),
+                    final_state=ManipulatorState(p=p_approach, o=orientation, gripper_open=True),
                     min_duration=DURATION/2,
-                    mode=P_OR_Q.P,
                 )
-                # Then descend to touch the disk
-                block_touch = TrajectoryState(
-                    p=p_touch,
+
+                # Descend to grasp block
+                block_surround = TrajectoryState(
+                    final_state=ManipulatorState(p=p_touch, o=orientation, gripper_open=True),
+                    min_duration=DURATION/2,
+                )
+
+                # Grasp block
+                block_grasp = TrajectoryState(
+                    final_state=ManipulatorState(p=p_touch, o=orientation, gripper_open=False),
+                    min_duration=DURATION/2,
+                )
+
+                # Pick up 5 cm
+                block_lift = TrajectoryState(
+                    final_state=ManipulatorState(p=p_approach, o=orientation, gripper_open=False),
                     min_duration=DURATION/4,
-                    delay_after=1.0,
-                    mode=P_OR_Q.P,
                 )
-                states_to_add.append(block_approach)
-                states_to_add.append(block_touch)
-                
-            elif obj.obj_type == ObjectType.DISK:
-                x, y, z = obj.center_xyz[0], obj.center_xyz[1], DISK_DIMS['thickness']
-                self.logger.info(f"Planning trajectory for disk at {x:.3f}, {y:.3f}, {z:.3f}")
 
-                if not is_point_reachable(np.array([x, y, z])):
-                    self.logger.info("Disk point is not reachable, ignoring.")
-                    continue
-
-                # First go to a position 5cm above the disk
-                approach_height = z + 0.05
-                p_approach = np.array([x, y, approach_height])
-                p_touch = np.array([x, y, z])
-                disk_approach = TrajectoryState(
-                    p=p_approach,
-                    pd=compute_passthrough_velocity(p_approach, p_touch, magnitude=0.05),
-                    min_duration=DURATION/2,
-                    mode=P_OR_Q.P,
-                )
-                # Then descend to touch the disk
-                disk_touch = TrajectoryState(
-                    p=p_touch,
+                # Place back down
+                block_place = TrajectoryState(
+                    final_state=ManipulatorState(p=p_touch, o=orientation, gripper_open=False),
                     min_duration=DURATION/4,
-                    delay_after=1.0,
-                    mode=P_OR_Q.P,
                 )
-                states_to_add.append(disk_approach)
-                states_to_add.append(disk_touch)
 
-            elif obj.obj_type == ObjectType.STRIP:
-                cnt_x = obj.center_xyz[0]
-                cnt_y = obj.center_xyz[1]
-                cnt_z = 0
-                cnt = np.array([cnt_x, cnt_y, cnt_z])
-                quaternion = obj.quaternion
-                self.logger.info(f"Planning trajectory for strip at {cnt_x:.3f}, {cnt_y:.3f}, {cnt_z:.3f}")
-
-                above_strip_v = (0, STRIP_DIMS['width']/2 + 0.02, 0)
-                below_strip_v = (0, -(STRIP_DIMS['width']/2 + 0.02), 0)
-                above_strip_p = apply_quaternion(above_strip_v, quaternion)
-                below_strip_p = apply_quaternion(below_strip_v, quaternion)
-
-                p_above = cnt + np.array(above_strip_p)
-                p_center = cnt + np.array([0, 0, 0.05])
-                p_below = cnt + np.array(below_strip_p)
-
-                if not is_point_reachable(p_above) or not is_point_reachable(p_below):
-                    self.logger.info("Strip points are not reachable, ignoring.")
-                    continue
-
-                dur_center = 2.0
-                dur_below = 2.0
-
-                strip_touch_above = TrajectoryState(
-                    p=p_above,
-                    min_duration=DURATION/2,
-                    mode=P_OR_Q.P,
+                # Open gripper
+                block_release = TrajectoryState(
+                    final_state=ManipulatorState(p=p_touch, o=orientation, gripper_open=True),
+                    min_duration=DURATION/8,
                 )
-                strip_touch_center = TrajectoryState(
-                    p=p_center,
-                    pd=compute_passthrough_velocity(p_center, p_below, magnitude=0.05),
-                    min_duration=dur_center,
-                    mode=P_OR_Q.P,
-                )
-                strip_touch_below = TrajectoryState(
-                    p=p_below,
-                    min_duration=dur_below,
-                    mode=P_OR_Q.P,
-                )
-                states_to_add.extend([strip_touch_above, strip_touch_center, strip_touch_below])
 
-            # Add midpoint state between objects
-            if obj_idx != num_objs - 1:
-                next_obj = detected_objects[obj_idx + 1]
-                curr_last_p = self._get_last_position(obj)
-                next_first_p = self._get_first_position(next_obj)
-                if curr_last_p is not None and next_first_p is not None:
-                    midpoint_state = self._get_midpoint_state(
-                        curr_p=curr_last_p,
-                        next_p=next_first_p,
-                        height=ARC_HEIGHT,
-                        speed=ARC_SPEED,
-                    )
-                    states_to_add.append(midpoint_state)
-            else:
-                # Return to ready position after last object
+                states_to_add.extend([block_approach, block_surround, block_grasp, block_lift, block_place, block_release])
                 states_to_add.append(deepcopy(ready_state))
 
         return states_to_add

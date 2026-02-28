@@ -35,7 +35,7 @@ setup(
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
     ]+otherfiles,
-    install_requires=['setuptools'],
+    install_requires=['setuptools', 'open3d'],
     zip_safe=True,
     maintainer='robot',
     maintainer_email='robot@todo.todo',
@@ -46,7 +46,8 @@ setup(
         'console_scripts': [
             'detector      = legobuilder.vision.detector:main',
             'brain         = legobuilder.brain.brain:main',
-            'manipulator   = legobuilder.kinematics.manipulator:main'
+            'manipulator   = legobuilder.kinematics.manipulator:main',
+            'ik_solver     = legobuilder.kinematics.ik_solver:main'
         ],
     },
 )

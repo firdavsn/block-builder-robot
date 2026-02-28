@@ -183,9 +183,17 @@ class ObjectProcessor:
                 q_disp_check = quaternion_displacement < self.stability_thresholds[obj_type]['quaternion']
 
                 if pos_disp_check and q_disp_check and is_present:
-                    # Instead of appending directly, store with displacement score
+                    # Create a new Object instance for the detected object with averaged position and quaternion
+                    detected_obj = Object(
+                        t=l_objs[-1].t,
+                        frame_idx=l_objs[-1].frame_idx,
+                        obj_type=obj_type,
+                        center_xyz=tuple(smoothed_pos[-1]),
+                        quaternion=l_objs[-1].quaternion
+                    )
+
                     type_candidates.append({
-                        'obj': l_objs[-1],
+                        'obj': detected_obj,
                         'displacement': pos_displacement
                     })
 

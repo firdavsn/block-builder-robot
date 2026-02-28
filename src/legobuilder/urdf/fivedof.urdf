@@ -16,16 +16,16 @@
   <joint name="placement" type="fixed">
     <parent link="world"/>
     <child  link="baseplate"/>
-    <origin xyz="0.56 0 0.0253" rpy="0 0 0"/>
+    <origin xyz="0.7623 0 0" rpy="0 0 0"/>
     <!-- <origin xyz="0 0 0.0253" rpy="0 0 0"/> -->
   </joint>
 
   <!-- BASE PLATE: Shift across the base plate to the base motor. --> 
   <link name="baseplate">
     <visual>
-      <origin xyz="0 0.1 0.00625" rpy="0 0 0"/> <!--Center of base plate-->
+      <origin xyz="0 0.1 0.0127" rpy="0 0 0"/> <!--Center of base plate-->
       <geometry>
-	      <box size="0.2 0.2 0.0125"/>
+	      <box size="0.2 0.2 0.0254"/>
       </geometry>
       <material name="wood"/>
     </visual>
@@ -35,7 +35,7 @@
   <joint name="baseplate" type="fixed">
     <parent link="baseplate"/>  <!--Bottom of baseplate-->
     <child  link="basemotor"/>  <!--Bottom of basemotor-->
-    <origin xyz="0 0.035 0.0125" rpy="0 0 0"/> <!--y: offset of center of motor from edge of base plate, z: baseplate thickness-->
+    <origin xyz="0 0.1016 0.0254" rpy="0 0 0"/> <!--y: offset of center of motor from edge of base plate, z: baseplate thickness-->
   </joint>
 
   <!-- BASE MOTOR: Thickness: X5 = 31.1mm, X8 = 45.1mm -->
@@ -194,11 +194,10 @@
     </visual>
   </link>
 
-  <!-- TODO: fix origin -->
   <joint name="wrist_bracket" type="fixed">
     <parent link="wrist_bracket"/>
     <child  link="wrist_roll_motor"/> 
-    <origin xyz="0.065 0 -0.049" rpy="0 1.5708 0"/>
+    <origin xyz="0.0654 0 -0.0572" rpy="0 1.5708 0"/>
   </joint>
 
   <link name="wrist_roll_motor">
@@ -255,34 +254,35 @@
     <mimic joint="gripper" multiplier="-1" offset="0"/>
   </joint>
 
+  <!--Total gripper length = 0.09m (when laying) and 0.1m (when gripper pointing down), and fingers start from base (0.02m in thickness)-->
   <link name="finger_left">
     <visual>
-      <origin xyz="0 0 0.03" rpy="0 0 0"/>
+      <origin xyz="0 0 0.04" rpy="0 0 0"/>
       <geometry>
-        <box size="0.01 0.0178 0.06"/> 
+        <box size="0.01 0.0178 0.08"/> 
       </geometry>
       <material name="alum"/>
     </visual>
     <collision>
-      <origin xyz="0 0 0.03" rpy="0 0 0"/>
+      <origin xyz="0 0 0.04" rpy="0 0 0"/>
       <geometry>
-        <box size="0.01 0.0178 0.06"/>
+        <box size="0.01 0.0178 0.08"/>
       </geometry>
     </collision>
   </link>
 
   <link name="finger_right">
     <visual>
-      <origin xyz="0 0 0.03" rpy="0 0 0"/>
+      <origin xyz="0 0 0.04" rpy="0 0 0"/>
       <geometry>
-        <box size="0.01 0.0178 0.06"/>
+        <box size="0.01 0.0178 0.08"/>
       </geometry>
       <material name="alum"/>
     </visual>
     <collision>
-      <origin xyz="0 0 0.03" rpy="0 0 0"/>
+      <origin xyz="0 0 0.04" rpy="0 0 0"/>
       <geometry>
-        <box size="0.01 0.0178 0.06"/>
+        <box size="0.01 0.0178 0.08"/>
       </geometry>
     </collision>
   </link>
@@ -290,7 +290,7 @@
   <joint name="tip_slide" type="prismatic">
     <parent link="gripper_base"/>
     <child  link="tip"/>
-    <origin xyz="0 0 0.08" rpy="0 0 0"/> 
+    <origin xyz="0 0 0.1" rpy="0 0 0"/> 
     <axis   xyz="0 0 1"/> 
     <mimic joint="gripper" multiplier="0.716" offset="0"/>
     <limit lower="0.0" upper="0.035" effort="10" velocity="0.5"/>

@@ -18,7 +18,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from detectors.config import FOCUS, EXPOSURE, AUTO_EXPOSURE, \
     GAIN, WHITE_BALANCE, AUTOWHITEBALANCE, BRIGHTNESS, CONTRAST, SATURATION, SHARPNESS, AUTO_FOCUS
 
-CAMERA_TYPE = 'depth'  # depth, regular
+CAMERA_TYPE = 'regular'  # depth, regular
 
 #
 # Generate the Launch Description
@@ -38,8 +38,8 @@ def generate_launch_description():
         parameters = [{'camera_name':  'logitech'},
                       {'video_device': '/dev/video0'},
                       {'pixel_format': 'yuyv2rgb'},
-                      {'image_width':  640},
-                      {'image_height': 480},
+                      {'image_width':  1920},
+                      {'image_height': 1080},
                       {'framerate':    15.0},
                       {'brightness':   BRIGHTNESS},
                       {'constrast':    CONTRAST},

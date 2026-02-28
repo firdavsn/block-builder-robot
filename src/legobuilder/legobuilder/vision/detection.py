@@ -196,6 +196,8 @@ class Detector:
             delta_x = corner_xys[long_edge_index][0] - bottom_corner[0]
             delta_y = corner_xys[long_edge_index][1] - bottom_corner[1]
             angle = np.arctan2(delta_y, delta_x)  # radians
+            if angle > np.pi / 2:
+                angle -= np.pi
             
             # Compute quaternion
             half_angle = angle / 2.0
@@ -267,8 +269,13 @@ class Detector:
             cv2.putText(
                 frame, 
                 f"({center_xy[0]:.2f}, {center_xy[1]:.2f})", 
-                (ur-50, vr-15), cv2.FONT_HERSHEY_SIMPLEX,
-                0.5, (255, 0, 0), 2, cv2.LINE_AA)
+                (ur - 60, vr - 20),      # location
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1.2,                     # fontScale
+                (255, 0, 0), 
+                3,                       # thickness
+                cv2.LINE_AA
+            )
             
         elif contour_info.is_rectangle:
             (ur, vr) = contour_info.center_uv
@@ -284,9 +291,12 @@ class Detector:
             cv2.putText(
                 frame, 
                 f"({center_xy[0]:.2f}, {center_xy[1]:.2f}), {np.degrees(contour_info.angle):.1f} deg", 
-                (ur-50, vr-15), 
+                (ur - 60, vr - 20),      # Location
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.5, (255, 0, 0), 2, cv2.LINE_AA
+                1.2,                     # fontScale
+                (255, 0, 0), 
+                3,                       # thickness
+                cv2.LINE_AA
             )
                 
         else:

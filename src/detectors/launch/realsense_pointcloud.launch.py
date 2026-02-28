@@ -37,6 +37,7 @@ def generate_launch_description():
 
     # Profile is Width x Height x FPS.  0 is default.
     rsargs = {'camera_name':             'camera',  # camera unique name
+              'video_device':            '/dev/video0', # device for color stream
               'depth_module.profile':    '0,0,0',   # depth W, H, FPS
               'rgb_camera.profile':      '0,0,0',   # color W, H, FPS
               'enable_color':            'true',    # enable color stream

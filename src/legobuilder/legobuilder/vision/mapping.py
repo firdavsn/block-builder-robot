@@ -61,8 +61,8 @@ class Mapper:
                 frame = increase_contrast_clahe(frame, clip_limit=3.0, grid_size=(8,8))
 
             elif name == 'tr':
-                mask_incl = np.zeros(frame.shape[:2], dtype="uint8")
-                mask_incl[0:frame.shape[0]//2, frame.shape[1]//2:frame.shape[1]] = 1
+                mask_incl = np.ones(frame.shape[:2], dtype="uint8")
+                # mask_incl[0:frame.shape[0]//2, frame.shape[1]//2:frame.shape[1]] = 1
             elif name == 'bl':
                 mask_incl = np.zeros(frame.shape[:2], dtype="uint8")
                 mask_incl[frame.shape[0]//2:frame.shape[0], 0:frame.shape[1]//2] = 1
@@ -91,10 +91,10 @@ class Mapper:
                 uvMarkers[markerIds[i]-1,:] = np.mean(markerCorners[i], axis=1)
                 
             # Calculate the matching World coordinates of the 4 Aruco markers.
+            DX = 1.296 / 2
+            DY = 0.642 / 2
             x0 = 0
             y0 = 0
-            DX = 0.1016
-            DY = 0.06985
             xyMarkers = np.float32([[x0+dx, y0+dy] for (dx, dy) in
                                     [(-DX, DY), (DX, DY), (-DX, -DY), (DX, -DY)]])
         

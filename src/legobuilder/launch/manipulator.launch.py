@@ -41,7 +41,7 @@ def generate_launch_description():
 
     # Configure a node for the robot_state_publisher.
     node_robot_state_publisher = Node(
-        name       = 'robot_state_publisher', 
+        name       = 'robot_state_publisher_manipulator', 
         package    = 'robot_state_publisher',
         executable = 'robot_state_publisher',
         output     = 'screen',
@@ -56,7 +56,9 @@ def generate_launch_description():
         output     = 'screen',
         parameters = [{'family':   'robotlab'},
                       {'motors':   MOTOR_NAMES},
-                      {'joints':   JOINT_NAMES}],
+                      {'joints':   JOINT_NAMES},
+                      {'lifetime': 200.0}   # 200ms instead of 50ms,
+                    ],  
         on_exit    = Shutdown())
 
     # Configure a trajectory node.
@@ -64,7 +66,8 @@ def generate_launch_description():
         name       = 'manipulator', 
         package    = 'legobuilder',
         executable = 'manipulator',
-        output     = 'screen')
+        output     = 'screen',
+    )
 
 
     ######################################################################

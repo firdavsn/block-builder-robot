@@ -1,6 +1,8 @@
 from pydantic import BaseModel
 from enum import Enum
 from typing import Optional
+import numpy as np
+from dataclasses import dataclass
 
 class Color(Enum):
     ORANGE = 0
@@ -44,12 +46,13 @@ class BlockContourInfo(ContourInfo):
     quaternion: tuple[float, float, float, float] = None  # [x, y, z, w]
 
 class ObjectType(Enum):
-    DISK = 0
-    STRIP = 1
-    YELLOW_BLOCK = 2
-    BLUE_BLOCK = 3
-    GREEN_BLOCK = 4
-    RED_BLOCK = 5
+    YELLOW_BLOCK = 1
+    BLUE_BLOCK = 2
+    GREEN_BLOCK = 3
+    RED_BLOCK = 4
+    
+    DISK = 5
+    STRIP = 6
 
     def is_block(self):
         return self in {ObjectType.YELLOW_BLOCK, ObjectType.BLUE_BLOCK, ObjectType.GREEN_BLOCK, ObjectType.RED_BLOCK}

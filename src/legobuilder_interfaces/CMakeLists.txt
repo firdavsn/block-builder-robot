@@ -22,6 +22,11 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/TrajectoryCommandMsg.msg"
   "msg/TrajectoryCompleteMsg.msg"
   "msg/ContactMsg.msg"
+  "msg/GripFailureMsg.msg"
+  "msg/PointCommandMsg.msg"
+  "msg/IKRequestMsg.msg"
+  "msg/IKResponseMsg.msg"
+  "msg/ScanRequestMsg.msg"
   DEPENDENCIES geometry_msgs std_msgs
 )
 

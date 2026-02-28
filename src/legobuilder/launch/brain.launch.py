@@ -40,7 +40,7 @@ def generate_launch_description():
     # Configure a node for the robot_state_publisher.
     # Required for brain to access URDF for kinematic chain.
     node_robot_state_publisher = Node(
-        name       = 'robot_state_publisher',
+        name       = 'robot_state_publisher_brain',
         package    = 'robot_state_publisher',
         executable = 'robot_state_publisher',
         output     = 'screen',
@@ -51,7 +51,17 @@ def generate_launch_description():
         name       = 'brain',
         package    = 'legobuilder',
         executable = 'brain',
-        output     = 'screen')
+        output     = 'screen',
+    )
+
+    # Configure the IK solver node (runs IK in a separate process
+    # so that the brain's executor is never blocked by IK computation)
+    node_ik_solver = Node(
+        name       = 'ik_solver',
+        package    = 'legobuilder',
+        executable = 'ik_solver',
+        output     = 'screen',
+    )
 
 
     ######################################################################
@@ -61,6 +71,7 @@ def generate_launch_description():
     return LaunchDescription([
 
         # Start the nodes.
-        node_robot_state_publisher,
+        # node_robot_state_publisher,
+        node_ik_solver,
         node_brain,
     ])
