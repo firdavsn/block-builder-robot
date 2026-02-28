@@ -1,16 +1,37 @@
+"""Camera device discovery utilities.
+
+Provides helpers for enumerating V4L2 camera devices and categorising
+them by type (depth vs regular) for use by the detector node.
+"""
+
 import subprocess
 
+
 def get_camera_devices(v4l2_output=None):
-    """
-    Parses `v4l2-ctl --list-devices` output and returns a dictionary 
-    mapping cameras to either 'depth' or 'regular'.
+    """Parse v4l2 device list and categorise cameras by type.
+
+    Runs v4l2-ctl --list-devices (or accepts pre-captured output)
+    and returns device paths grouped as 'depth' or 'regular'
+    based on keywords in the camera name.
+
+    Arguments
+    ---------
+    v4l2_output : str or None
+        Raw stdout from v4l2-ctl --list-devices.  When *None* the
+        command is executed as a subprocess.
+
+    Returns
+    -------
+    dict[str, list[str]]
+        Mapping of 'depth' and/or 'regular' to lists of
+        /dev/videoN device paths.
     """
     if v4l2_output is None:
         try:
             result = subprocess.run(
-                ['v4l2-ctl', '--list-devices'], 
-                capture_output=True, 
-                text=True, 
+                ['v4l2-ctl', '--list-devices'],
+                capture_output=True,
+                text=True,
                 check=True
             )
             v4l2_output = result.stdout
@@ -27,26 +48,21 @@ def get_camera_devices(v4l2_output=None):
     for line in v4l2_output.splitlines():
         if not line.strip():
             continue
-            
-        # If the line does NOT start with whitespace, it's a camera header
+
         if not line[0].isspace():
             name_lower = line.lower()
-            
-            # Categorize the camera based on keywords
             if "realsense" in name_lower or "depth" in name_lower:
                 current_key = "depth"
             else:
                 current_key = "regular"
-            
-            # Initialize the list if this category hasn't been seen yet
             if current_key not in cameras:
                 cameras[current_key] = []
         else:
-            # It's an indented device path belonging to the current category
             if current_key is not None:
                 cameras[current_key].append(line.strip())
 
     return cameras
+
 
 if __name__ == "__main__":
     mock_data = """Intel(R) RealSense(TM) Depth Ca (usb-0000:00:14.0-3):
@@ -65,6 +81,6 @@ HD Pro Webcam C920 (usb-0000:00:14.0-4):
         /dev/media0"""
 
     device_dict = get_camera_devices(mock_data)
-    
+
     import json
     print(json.dumps(device_dict, indent=4))

@@ -1,8 +1,12 @@
-"""
-Assembly plan verifier — validates that an assembly JSON is physically buildable
-before the robot attempts it.
+"""Assembly plan verifier for the legobuilder system.
 
-Usage:
+Validates that an assembly JSON describes a physically buildable
+structure before the robot attempts it.  Checks grid bounds,
+duplicate positions/IDs, valid colors, build order support,
+cantilever limits, ground connectivity, and optional reachability.
+
+Usage::
+
     python -m legobuilder.brain.verify_assembly_plan path/to/assembly.json
     python verify_assembly_plan.py path/to/assembly.json
 """
@@ -25,17 +29,35 @@ except ImportError:
 
 VALID_COLORS = {'orange', 'yellow', 'blue', 'green', 'red'}
 
-NEIGHBORS_6 = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+NEIGHBORS_6 = [
+    (1, 0, 0), (-1, 0, 0),
+    (0, 1, 0), (0, -1, 0),
+    (0, 0, 1), (0, 0, -1),
+]
 
+
+# ── Data types ────────────────────────────────────────────────────────
 
 @dataclass
 class VerificationReport:
-    """Result of assembly plan verification."""
+    """Result of assembly plan verification.
+
+    Attributes
+    ----------
+    passed : bool
+        True if no errors were found.
+    errors : list[str]
+        Error messages (any error means the plan is invalid).
+    warnings : list[str]
+        Warning messages (plan may still be valid).
+    """
+
     passed: bool = True
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     def __str__(self) -> str:
+        """Format the report as a human-readable string."""
         lines = []
         if self.passed:
             lines.append("PASSED: Assembly plan is valid.")
@@ -52,30 +74,63 @@ class VerificationReport:
         return '\n'.join(lines)
 
 
-class AssemblyPlanVerifier:
-    """
-    Validates that an assembly JSON describes a physically buildable structure.
+# ── Verifier ──────────────────────────────────────────────────────────
 
-    Checks performed:
-        1. Grid bounds — all positions within declared gridSize, z >= 1
-        2. Duplicate positions — no two blocks at same (x, y, z)
-        3. Duplicate IDs — all block IDs unique
-        4. Valid colors — all colors map to known Color enum values
-        5. Build order support — each block when placed has a 6-connected neighbor
-           among previously placed blocks, or is at z=1 (ground-supported)
-        6. Cantilever limits — no block exceeds max_cantilever horizontal hops
-           from a vertically-supported column
-        7. Ground connectivity — all placed blocks form a single connected
-           component touching ground (warns on disconnected islands)
-        8. Reachability — optional check via user-provided callable
+class AssemblyPlanVerifier:
+    """Validate that an assembly JSON is physically buildable.
+
+    Runs eight sequential checks against the block list and grid
+    metadata.  Each check returns a (errors, warnings) tuple.
+
+    Checks
+    ------
+    1. Grid bounds -- all positions within declared gridSize, z >= 1.
+    2. Duplicate positions -- no two blocks at the same (x, y, z).
+    3. Duplicate IDs -- all block IDs unique.
+    4. Valid colors -- all colors map to known Color enum values.
+    5. Build order support -- each placed block has a 6-connected
+       neighbor among previously placed blocks (or is at z=1).
+    6. Cantilever limits -- no block exceeds max_cantilever
+       horizontal hops from a vertically-supported column.
+    7. Ground connectivity -- all placed blocks form a single
+       connected component touching ground.
+    8. Reachability -- optional via user-provided callable.
+
+    Attributes
+    ----------
+    json_path : str
+        Path to the assembly JSON file.
+    max_cantilever : int
+        Maximum allowed horizontal hops from vertical support.
+    is_point_reachable : callable or None
+        Optional (x, y, z) -> bool reachability predicate.
+    grid_size : dict
+        Grid dimensions from JSON metadata.
+    blocks : list[dict]
+        Block definitions from JSON.
     """
+
+    # ── Lifecycle ─────────────────────────────────────────────────────
 
     def __init__(
         self,
         json_path: str,
         max_cantilever: int = 2,
-        is_point_reachable: Callable[[tuple[int, int, int]], bool] | None = None,
+        is_point_reachable: (
+            Callable[[tuple[int, int, int]], bool] | None
+        ) = None,
     ):
+        """Load and parse the assembly JSON.
+
+        Arguments
+        ---------
+        json_path : str
+            Path to the assembly JSON file.
+        max_cantilever : int
+            Maximum horizontal cantilever distance allowed.
+        is_point_reachable : callable or None
+            Optional reachability check for each block position.
+        """
         self.json_path = json_path
         self.max_cantilever = max_cantilever
         self.is_point_reachable = is_point_reachable
@@ -86,6 +141,8 @@ class AssemblyPlanVerifier:
         metadata = data.get("metadata", {})
         self.grid_size = metadata.get("gridSize", {})
         self.blocks = data.get("blocks", [])
+
+    # ── Public API ────────────────────────────────────────────────────
 
     def verify(self) -> VerificationReport:
         """Run all checks and return a VerificationReport."""
@@ -110,13 +167,15 @@ class AssemblyPlanVerifier:
         report.passed = len(report.errors) == 0
         return report
 
+    # ── Private helpers ───────────────────────────────────────────────
+
     def _get_pos(self, block: dict) -> tuple[int, int, int]:
         """Extract (x, y, z) position tuple from a block dict."""
         pos = block["position"]
         return (pos["x"], pos["y"], pos["z"])
 
     def _check_grid_bounds(self) -> tuple[list[str], list[str]]:
-        """Check that all block positions are within the declared grid and z >= 1."""
+        """Check all positions are within declared grid and z >= 1."""
         errors = []
         length = self.grid_size.get("length", 0)
         width = self.grid_size.get("width", 0)
@@ -128,22 +187,38 @@ class AssemblyPlanVerifier:
             x, y, z = pos.get("x"), pos.get("y"), pos.get("z")
 
             if x is None or y is None or z is None:
-                errors.append(f"Block {bid}: missing position coordinates")
+                errors.append(
+                    f"Block {bid}: missing position coordinates"
+                )
                 continue
 
             if z < 1:
-                errors.append(f"Block {bid} at ({x},{y},{z}): z must be >= 1 (z=1 is ground level)")
+                errors.append(
+                    f"Block {bid} at ({x},{y},{z}): "
+                    f"z must be >= 1 (z=1 is ground level)"
+                )
             if not (0 <= x < length):
-                errors.append(f"Block {bid} at ({x},{y},{z}): x={x} out of grid bounds [0, {length})")
+                errors.append(
+                    f"Block {bid} at ({x},{y},{z}): "
+                    f"x={x} out of grid bounds [0, {length})"
+                )
             if not (0 <= y < width):
-                errors.append(f"Block {bid} at ({x},{y},{z}): y={y} out of grid bounds [0, {width})")
+                errors.append(
+                    f"Block {bid} at ({x},{y},{z}): "
+                    f"y={y} out of grid bounds [0, {width})"
+                )
             if not (1 <= z < height):
-                errors.append(f"Block {bid} at ({x},{y},{z}): z={z} out of grid bounds [1, {height})")
+                errors.append(
+                    f"Block {bid} at ({x},{y},{z}): "
+                    f"z={z} out of grid bounds [1, {height})"
+                )
 
         return errors, []
 
-    def _check_duplicate_positions(self) -> tuple[list[str], list[str]]:
-        """Check that no two blocks share the same (x, y, z) position."""
+    def _check_duplicate_positions(
+        self,
+    ) -> tuple[list[str], list[str]]:
+        """Check that no two blocks share the same position."""
         errors = []
         seen = {}
         for block in self.blocks:
@@ -151,7 +226,8 @@ class AssemblyPlanVerifier:
             pos = self._get_pos(block)
             if pos in seen:
                 errors.append(
-                    f"Block {bid} at {pos}: duplicate position (already used by block {seen[pos]})"
+                    f"Block {bid} at {pos}: duplicate position "
+                    f"(already used by block {seen[pos]})"
                 )
             else:
                 seen[pos] = bid
@@ -178,14 +254,18 @@ class AssemblyPlanVerifier:
                 Color.from_str(color)
             except ValueError:
                 errors.append(
-                    f"Block {bid}: unknown color '{color}' (valid: {', '.join(sorted(VALID_COLORS))})"
+                    f"Block {bid}: unknown color '{color}' "
+                    f"(valid: {', '.join(sorted(VALID_COLORS))})"
                 )
         return errors, []
 
-    def _check_build_order_support(self) -> tuple[list[str], list[str]]:
-        """
-        Step-by-step check: each block when placed must have a 6-connected neighbor
-        among previously placed blocks, or be at z=1 (directly on the ground).
+    def _check_build_order_support(
+        self,
+    ) -> tuple[list[str], list[str]]:
+        """Check each block has 6-connected support when placed.
+
+        Blocks at z=1 are ground-supported.  All others must have
+        at least one already-placed neighbor.
         """
         errors = []
         placed = set()
@@ -195,16 +275,13 @@ class AssemblyPlanVerifier:
             x, y, z = self._get_pos(block)
 
             if z == 1:
-                # Ground-supported
                 placed.add((x, y, z))
                 continue
 
-            # Check for any 6-connected neighbor among already-placed blocks
             has_support = False
             for dx, dy, dz in NEIGHBORS_6:
                 nx, ny, nz = x + dx, y + dy, z + dz
                 if nz == 0:
-                    # Ground plane — only valid support if block is at z=1 (handled above)
                     continue
                 if (nx, ny, nz) in placed:
                     has_support = True
@@ -212,7 +289,8 @@ class AssemblyPlanVerifier:
 
             if not has_support:
                 errors.append(
-                    f"Block {bid} at ({x},{y},{z}): no adjacent support when placed "
+                    f"Block {bid} at ({x},{y},{z}): no adjacent "
+                    f"support when placed "
                     f"(build step {len(placed) + 1})"
                 )
 
@@ -220,17 +298,15 @@ class AssemblyPlanVerifier:
 
         return errors, []
 
-    def _check_cantilever_limits(self) -> tuple[list[str], list[str]]:
-        """
-        Step-by-step check: at each build step, no block exceeds max_cantilever
-        horizontal hops from a vertically-supported column.
+    def _check_cantilever_limits(
+        self,
+    ) -> tuple[list[str], list[str]]:
+        """Check no block exceeds max_cantilever horizontal hops.
 
-        Algorithm at each step:
-        1. Mark vertically-supported blocks: z=1 blocks are supported; z>1 blocks
-           are supported if the block directly below is vertically supported (bottom-up).
-        2. Dijkstra from all vertically-supported blocks: vertical moves cost 0,
-           horizontal moves cost 1.
-        3. Any block with distance > max_cantilever is an error.
+        At each build step: (1) mark vertically-supported blocks
+        bottom-up, (2) Dijkstra from all vertically-supported blocks
+        with horizontal moves costing 1 and vertical moves costing
+        0, (3) flag blocks exceeding the limit.
         """
         errors = []
         placed = set()
@@ -240,9 +316,7 @@ class AssemblyPlanVerifier:
             pos = self._get_pos(block)
             placed.add(pos)
 
-            # 1. Find vertically-supported blocks (bottom-up)
             vert_supported = set()
-            # Sort placed blocks by z to do bottom-up pass
             by_z = sorted(placed, key=lambda p: p[2])
             for (bx, by, bz) in by_z:
                 if bz == 1:
@@ -250,7 +324,6 @@ class AssemblyPlanVerifier:
                 elif (bx, by, bz - 1) in vert_supported:
                     vert_supported.add((bx, by, bz))
 
-            # 2. Dijkstra from all vertically-supported blocks
             dist = {}
             heap = []
             for vp in vert_supported:
@@ -262,32 +335,38 @@ class AssemblyPlanVerifier:
                 if d > dist.get(cur, float('inf')):
                     continue
                 for dx, dy, dz in NEIGHBORS_6:
-                    nb = (cur[0] + dx, cur[1] + dy, cur[2] + dz)
+                    nb = (
+                        cur[0] + dx, cur[1] + dy, cur[2] + dz,
+                    )
                     if nb not in placed:
                         continue
-                    # Vertical moves cost 0, horizontal moves cost 1
-                    cost = 0 if (dx == 0 and dy == 0) else 1
+                    cost = (
+                        0 if (dx == 0 and dy == 0) else 1
+                    )
                     nd = d + cost
                     if nd < dist.get(nb, float('inf')):
                         dist[nb] = nd
                         heapq.heappush(heap, (nd, nb))
 
-            # 3. Check all placed blocks
             for p in placed:
                 cantilever_dist = dist.get(p, float('inf'))
                 if cantilever_dist > self.max_cantilever:
                     errors.append(
-                        f"Block at {p}: cantilever distance {cantilever_dist} exceeds "
-                        f"limit {self.max_cantilever} (after placing block {bid})"
+                        f"Block at {p}: cantilever distance "
+                        f"{cantilever_dist} exceeds limit "
+                        f"{self.max_cantilever} "
+                        f"(after placing block {bid})"
                     )
 
         return errors, []
 
-    def _check_ground_connectivity(self) -> tuple[list[str], list[str]]:
-        """
-        Step-by-step check: at each build step, all placed blocks should form a
-        single connected component touching ground. Disconnected islands are warned
-        (both may be stable but it's likely a design bug).
+    def _check_ground_connectivity(
+        self,
+    ) -> tuple[list[str], list[str]]:
+        """Check all placed blocks form a single connected component.
+
+        Uses BFS from a z=1 block through 6-connected neighbors.
+        Disconnected islands are reported as warnings.
         """
         warnings = []
         placed = set()
@@ -297,7 +376,6 @@ class AssemblyPlanVerifier:
             pos = self._get_pos(block)
             placed.add(pos)
 
-            # Find a z=1 block to start BFS
             start = None
             for p in placed:
                 if p[2] == 1:
@@ -305,17 +383,17 @@ class AssemblyPlanVerifier:
                     break
 
             if start is None:
-                # No ground block yet — all blocks are floating (caught by other checks)
                 continue
 
-            # BFS from start through 6-connected placed neighbors
             visited = set()
             queue = deque([start])
             visited.add(start)
             while queue:
                 cur = queue.popleft()
                 for dx, dy, dz in NEIGHBORS_6:
-                    nb = (cur[0] + dx, cur[1] + dy, cur[2] + dz)
+                    nb = (
+                        cur[0] + dx, cur[1] + dy, cur[2] + dz,
+                    )
                     if nb in placed and nb not in visited:
                         visited.add(nb)
                         queue.append(nb)
@@ -323,14 +401,17 @@ class AssemblyPlanVerifier:
             unreached = placed - visited
             if unreached:
                 warnings.append(
-                    f"After placing block {bid}: {len(unreached)} block(s) not connected "
+                    f"After placing block {bid}: "
+                    f"{len(unreached)} block(s) not connected "
                     f"to ground component: {sorted(unreached)}"
                 )
 
         return [], warnings
 
-    def _check_reachability(self) -> tuple[list[str], list[str]]:
-        """Optional check: verify each block position is reachable by the robot arm."""
+    def _check_reachability(
+        self,
+    ) -> tuple[list[str], list[str]]:
+        """Check each block position is reachable (if callable set)."""
         if self.is_point_reachable is None:
             return [], []
 
@@ -339,20 +420,31 @@ class AssemblyPlanVerifier:
             bid = block.get("id", "?")
             pos = self._get_pos(block)
             if not self.is_point_reachable(pos):
-                errors.append(f"Block {bid} at {pos}: position not reachable by robot arm")
+                errors.append(
+                    f"Block {bid} at {pos}: position not "
+                    f"reachable by robot arm"
+                )
 
         return errors, []
 
 
 def main():
+    """Run the assembly plan verifier from the command line."""
     if len(sys.argv) < 2:
-        print(f"Usage: {sys.argv[0]} <assembly.json> [max_cantilever]")
+        print(
+            f"Usage: {sys.argv[0]} <assembly.json> "
+            f"[max_cantilever]"
+        )
         sys.exit(1)
 
     json_path = sys.argv[1]
-    max_cantilever = int(sys.argv[2]) if len(sys.argv) > 2 else 2
+    max_cantilever = (
+        int(sys.argv[2]) if len(sys.argv) > 2 else 2
+    )
 
-    verifier = AssemblyPlanVerifier(json_path, max_cantilever=max_cantilever)
+    verifier = AssemblyPlanVerifier(
+        json_path, max_cantilever=max_cantilever,
+    )
     report = verifier.verify()
     print(report)
     sys.exit(0 if report.passed else 1)

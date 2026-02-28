@@ -5,14 +5,14 @@ WorldMap delegates ALL probabilistic operations (log-odds updates, decay,
 frustum miss, confidence filtering, pruning) to the underlying VoxelStore.
 It adds:
 
-- **Range filtering** in camera frame before delegation to VoxelStore.
-- **Open3D PointCloud construction** from confidence-filtered voxel data.
-- **PointCloud2 message building** with packed RGB (lazy ROS imports).
-- **Compressed .npz persistence** (save/load round-trips full state + config).
-- **Publish throttle** via ``WorldMapConfig.publish_every_n_scans``.
+- Range filtering in camera frame before delegation to VoxelStore.
+- Open3D PointCloud construction from confidence-filtered voxel data.
+- PointCloud2 message building with packed RGB (lazy ROS imports).
+- Compressed .npz persistence (save/load round-trips full state + config).
+- Publish throttle via WorldMapConfig.publish_every_n_scans.
 
 The class is node-agnostic: no ROS dependencies at module level.  The
-``to_pointcloud2_msg()`` method lazily imports ``sensor_msgs`` types.
+to_pointcloud2_msg() method lazily imports sensor_msgs types.
 """
 
 import numpy as np
@@ -30,6 +30,14 @@ class WorldMap:
     Bayesian updates, decay, frustum miss, and pruning are handled by
     the store.  WorldMap adds range filtering, Open3D / PointCloud2
     construction, persistence, and convenience properties.
+
+    Attributes
+    ----------
+    config : WorldMapConfig
+        Map configuration (voxel resolution, Bayesian parameters,
+        workspace bounds, Kalman settings).
+    logger
+        Optional ROS-compatible logger (currently disabled).
     """
 
     def __init__(
@@ -42,7 +50,7 @@ class WorldMap:
         # self.logger = logger
         self.logger = None
 
-    # -- Properties ----------------------------------------------------------
+    # ── Properties ────────────────────────────────────────────────────
 
     @property
     def frame_count(self) -> int:
@@ -54,7 +62,7 @@ class WorldMap:
         """Whether at least one scan has been integrated."""
         return self._store.scan_index > 0
 
-    # -- Integration ---------------------------------------------------------
+    # ── Integration ────────────────────────────────────────────────────
 
     def integrate(
         self,
@@ -67,10 +75,14 @@ class WorldMap:
         Applies range filtering in camera frame before delegating to
         VoxelStore for the full probabilistic pipeline.
 
-        Args:
-            points: ``(N, 3)`` float array of XYZ in **camera** frame.
-            colors: ``(N, 3)`` float or uint8 array of RGB per point.
-            T_world_camera: ``(4, 4)`` camera-to-world homogeneous transform.
+        Arguments
+        ---------
+        points : np.ndarray
+            (N, 3) float array of XYZ in camera frame.
+        colors : np.ndarray
+            (N, 3) float or uint8 array of RGB per point.
+        T_world_camera : np.ndarray
+            (4, 4) camera-to-world homogeneous transform.
         """
         # Range filter in camera frame (Z = depth).
         z = points[:, 2]
@@ -105,7 +117,7 @@ class WorldMap:
                 f"{self._store.voxel_count} total voxels"
             )
 
-    # -- Internal helpers ----------------------------------------------------
+    # ── Internal Helpers ────────────────────────────────────────────────
 
     def _get_filtered_data(
         self,
@@ -113,13 +125,17 @@ class WorldMap:
     ) -> dict[str, np.ndarray]:
         """Return confidence-filtered voxel data from the store.
 
-        Args:
-            confidence_min: Log-odds threshold.  ``None`` uses
-                ``WorldMapConfig.confidence_threshold``.
+        Arguments
+        ---------
+        confidence_min : float, optional
+            Log-odds threshold.  None uses
+            WorldMapConfig.confidence_threshold.
 
-        Returns:
-            Dict with keys ``'keys'``, ``'centers'``, ``'log_odds'``,
-            ``'obs_count'``, ``'last_scan'``, ``'colors'``.  Arrays are
+        Returns
+        -------
+        dict[str, np.ndarray]
+            Dict with keys 'keys', 'centers', 'log_odds',
+            'obs_count', 'last_scan', 'colors'.  Arrays are
             masked to only include voxels above the confidence threshold.
         """
         data = self._store.get_all_data()
@@ -136,7 +152,7 @@ class WorldMap:
 
         return {k: v[mask] for k, v in data.items()}
 
-    # -- Point cloud extraction ----------------------------------------------
+    # ── Point Cloud Extraction ────────────────────────────────────────
 
     def get_point_cloud(
         self,
@@ -144,10 +160,14 @@ class WorldMap:
     ) -> o3d.geometry.PointCloud:
         """Build an Open3D PointCloud from confidence-filtered voxel data.
 
-        Args:
-            confidence_min: Log-odds threshold.  ``None`` uses config value.
+        Arguments
+        ---------
+        confidence_min : float, optional
+            Log-odds threshold.  None uses config value.
 
-        Returns:
+        Returns
+        -------
+        o3d.geometry.PointCloud
             Open3D PointCloud with voxel centres as points and stored RGB
             colours.  Empty PointCloud if no data passes the filter.
         """
@@ -173,11 +193,15 @@ class WorldMap:
     ) -> np.ndarray:
         """Return Nx3 float64 array of confidence-filtered voxel centres.
 
-        Args:
-            confidence_min: Log-odds threshold.  ``None`` uses config value.
+        Arguments
+        ---------
+        confidence_min : float, optional
+            Log-odds threshold.  None uses config value.
 
-        Returns:
-            ``(N, 3)`` float64 array, or ``(0, 3)`` if no data.
+        Returns
+        -------
+        np.ndarray
+            (N, 3) float64 array, or (0, 3) if no data.
         """
         data = self._get_filtered_data(confidence_min)
         positions = data['positions']
@@ -191,12 +215,16 @@ class WorldMap:
     ) -> tuple[np.ndarray, Optional[np.ndarray]]:
         """Return confidence-filtered points and colours as numpy arrays.
 
-        Args:
-            confidence_min: Log-odds threshold.  ``None`` uses config value.
+        Arguments
+        ---------
+        confidence_min : float, optional
+            Log-odds threshold.  None uses config value.
 
-        Returns:
-            Tuple ``(points, colors)`` where *points* is ``(N, 3)`` float64
-            and *colors* is ``(N, 3)`` float32 or ``None`` if no data.
+        Returns
+        -------
+        tuple[np.ndarray, np.ndarray or None]
+            Tuple (points, colors) where *points* is (N, 3) float64
+            and *colors* is (N, 3) float32 or None if no data.
         """
         data = self._get_filtered_data(confidence_min)
         positions = data['positions']
@@ -207,7 +235,7 @@ class WorldMap:
             return positions, None
         return positions, colors
 
-    # -- Spatial queries -----------------------------------------------------
+    # ── Spatial Queries ────────────────────────────────────────────────
 
     def query_height(
         self,
@@ -216,16 +244,23 @@ class WorldMap:
         radius: float = 0.02,
         obs_min: int = 2,
     ) -> Optional[HeightResult]:
-        """Query maximum height at ``(x, y)`` via VoxelStore.
+        """Query maximum height at (x, y) via VoxelStore.
 
-        Args:
-            x: X position in world frame.
-            y: Y position in world frame.
-            radius: XY search radius (metres).
-            obs_min: Minimum observation count (inclusive).
+        Arguments
+        ---------
+        x : float
+            X position in world frame.
+        y : float
+            Y position in world frame.
+        radius : float
+            XY search radius (metres).
+        obs_min : int
+            Minimum observation count (inclusive).
 
-        Returns:
-            :class:`HeightResult` or ``None``.
+        Returns
+        -------
+        HeightResult or None
+            :class:`HeightResult` or None.
         """
         return self._store.query_height(x, y, radius, obs_min=obs_min)
 
@@ -239,14 +274,22 @@ class WorldMap:
     ) -> dict[str, np.ndarray]:
         """Query voxels in a cylindrical region via VoxelStore.
 
-        Args:
-            xy_center: Length-2 array ``[x, y]`` in world frame.
-            radius: XY search radius (metres).
-            z_min: Minimum Z (inclusive).
-            z_max: Maximum Z (inclusive).
-            confidence_min: Log-odds threshold.
+        Arguments
+        ---------
+        xy_center : np.ndarray
+            Length-2 array [x, y] in world frame.
+        radius : float
+            XY search radius (metres).
+        z_min : float
+            Minimum Z (inclusive).
+        z_max : float
+            Maximum Z (inclusive).
+        confidence_min : float, optional
+            Log-odds threshold.
 
-        Returns:
+        Returns
+        -------
+        dict[str, np.ndarray]
             Dict of numpy arrays (centres, colours, log_odds, obs_count, keys).
         """
         return self._store.query_region(
@@ -257,16 +300,21 @@ class WorldMap:
     def clear_region(self, center: np.ndarray, radius: float) -> int:
         """Remove all voxels within a sphere via VoxelStore.
 
-        Args:
-            center: Length-3 array ``[x, y, z]`` in world frame.
-            radius: Spherical clearing radius (metres).
+        Arguments
+        ---------
+        center : np.ndarray
+            Length-3 array [x, y, z] in world frame.
+        radius : float
+            Spherical clearing radius (metres).
 
-        Returns:
+        Returns
+        -------
+        int
             Number of voxels removed.
         """
         return self._store.clear_region(center, radius)
 
-    # -- Lifecycle -----------------------------------------------------------
+    # ── Lifecycle ──────────────────────────────────────────────────────
 
     def reset(self) -> None:
         """Clear the map and reinitialise the VoxelStore."""
@@ -274,12 +322,12 @@ class WorldMap:
         if self.logger:
             self.logger.info("WorldMap: reset")
 
-    # -- Publishing helpers --------------------------------------------------
+    # ── Publishing Helpers ──────────────────────────────────────────────
 
     def should_publish(self) -> bool:
         """Check whether to publish a PointCloud2 this scan.
 
-        Returns ``True`` when ``scan_index % publish_every_n_scans == 0``.
+        Returns True when scan_index % publish_every_n_scans == 0.
         """
         return self._store.scan_index % self.config.publish_every_n_scans == 0
 
@@ -289,18 +337,24 @@ class WorldMap:
         frame_id: str = 'world',
         confidence_min: Optional[float] = None,
     ):
-        """Build a ``sensor_msgs/PointCloud2`` from confidence-filtered data.
+        """Build a sensor_msgs/PointCloud2 from confidence-filtered data.
 
         Uses lazy ROS imports so that WorldMap can be instantiated and
         tested without a ROS environment.
 
-        Args:
-            stamp: ROS ``Time`` message for the header stamp.
-            frame_id: TF frame for the header (default ``'world'``).
-            confidence_min: Log-odds threshold.  ``None`` uses config value.
+        Arguments
+        ---------
+        stamp
+            ROS Time message for the header stamp.
+        frame_id : str
+            TF frame for the header (default 'world').
+        confidence_min : float, optional
+            Log-odds threshold.  None uses config value.
 
-        Returns:
-            ``PointCloud2`` message, or ``None`` if no data passes filter.
+        Returns
+        -------
+        PointCloud2 or None
+            PointCloud2 message, or None if no data passes filter.
         """
         from sensor_msgs.msg import PointCloud2, PointField
         from std_msgs.msg import Header
@@ -378,13 +432,15 @@ class WorldMap:
 
         return msg
 
-    # -- Persistence ---------------------------------------------------------
+    # ── Persistence ────────────────────────────────────────────────────
 
     def save(self, path: str) -> None:
-        """Persist all voxel state and config to a compressed ``.npz`` file.
+        """Persist all voxel state and config to a compressed .npz file.
 
-        Args:
-            path: File path (should end in ``.npz``).
+        Arguments
+        ---------
+        path : str
+            File path (should end in .npz).
         """
         data = self._store.get_all_data()
 
@@ -397,7 +453,7 @@ class WorldMap:
             'scan_index': np.array(self._store.scan_index),
         }
 
-        # Persist all config fields with ``config_`` prefix.
+        # Persist all config fields with config_ prefix.
         cfg = self.config
         save_dict['config_voxel_resolution'] = np.array(cfg.voxel_resolution)
         save_dict['config_range_min'] = np.array(cfg.range_min)
@@ -446,20 +502,24 @@ class WorldMap:
 
     @staticmethod
     def load(path: str) -> 'WorldMap':
-        """Load a WorldMap from a compressed ``.npz`` file.
+        """Load a WorldMap from a compressed .npz file.
 
         Static factory that reconstructs the WorldMapConfig and VoxelStore
         state from the persisted arrays.
 
-        Args:
-            path: File path to load (should end in ``.npz``).
+        Arguments
+        ---------
+        path : str
+            File path to load (should end in .npz).
 
-        Returns:
+        Returns
+        -------
+        WorldMap
             A new :class:`WorldMap` with restored config and voxel state.
         """
         data = np.load(path, allow_pickle=False)
 
-        # Reconstruct config from ``config_*`` keys.
+        # Reconstruct config from config_* keys.
         config = WorldMapConfig(
             voxel_resolution=float(data['config_voxel_resolution']),
             range_min=float(data['config_range_min']),

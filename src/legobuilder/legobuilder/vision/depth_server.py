@@ -1,10 +1,14 @@
-"""Standalone FastAPI depth estimation server.
+r"""Standalone FastAPI server for Depth Anything V2 monocular depth estimation.
 
-Run from the .venv (which has torch/transformers):
-    .venv/bin/python src/legobuilder/legobuilder/vision/depth_server.py
+Runs outside the ROS graph (no ROS dependencies) and serves depth
+inference over HTTP.  The detector node sends camera frames to the
+/depth endpoint and receives uint8 depth maps plus grip quality
+analysis results.
 
-Or:
-    .venv/bin/uvicorn legobuilder.vision.depth_server:app --host 0.0.0.0 --port 8000
+Usage::
+
+    .venv/bin/uvicorn legobuilder.vision.depth_server:app \
+        --host 0.0.0.0 --port 8000
 """
 import io
 import json
@@ -23,11 +27,11 @@ SAVE_DIR = Path.home() / 'robotws' / 'data' / 'runtime_grip_depths'
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """Load the Depth Anything model on startup, release on shutdown."""
     global _pipe, _grip_analyzer
     import torch
     from transformers import pipeline as hf_pipeline
 
-    # Import grip analyzer (pure numpy, no ROS deps)
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
     from legobuilder.vision.grip_analyzer import GripAnalyzer
@@ -49,6 +53,13 @@ app.state.model_id = 'depth-anything/Depth-Anything-V2-Base-hf'
 
 @app.get("/health")
 def health():
+    """Return server readiness status.
+
+    Returns
+    -------
+    dict
+        {"ready": bool} indicating whether the depth model is loaded.
+    """
     return {"ready": _pipe is not None}
 
 
@@ -57,6 +68,25 @@ async def estimate_depth(
     file: UploadFile = File(...),
     request_id: str = Query(default=""),
 ):
+    """Run depth estimation and grip analysis on an uploaded image.
+
+    Crops the left background portion, runs Depth Anything V2 inference,
+    normalises the result to uint8, performs grip quality analysis, and
+    saves debug artefacts to disk.
+
+    Arguments
+    ---------
+    file : UploadFile
+        JPEG/PNG image from the end-effector camera.
+    request_id : str
+        Optional identifier for correlating request/response pairs.
+
+    Returns
+    -------
+    Response
+        Raw uint8 depth map bytes with X-Depth-Height and
+        X-Depth-Width headers.
+    """
     from PIL import Image
 
     from legobuilder.config import GRIP_IMAGE_CROP_X
@@ -64,7 +94,6 @@ async def estimate_depth(
     image_bytes = await file.read()
     pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
 
-    # Crop left portion (background) to focus depth model on gripper region
     crop_x = int(pil_img.width * GRIP_IMAGE_CROP_X)
     pil_cropped = pil_img.crop((crop_x, 0, pil_img.width, pil_img.height))
 

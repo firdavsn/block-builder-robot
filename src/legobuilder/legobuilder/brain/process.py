@@ -1,6 +1,8 @@
-"""
-Brain processor module.
-Handles the core processing pipeline: contour conversion and object detection.
+"""Brain processor module.
+
+Thin coordination layer that converts ROS contour messages to domain
+objects and delegates to ObjectProcessor for buffering, clustering,
+and stability detection.
 """
 
 from legobuilder_interfaces.msg import ContourInfoMsg
@@ -11,47 +13,50 @@ from legobuilder.brain.object_proc import ObjectProcessor
 
 
 class BrainProcessor:
-    """
-    Encapsulates the brain's processing logic.
-    Handles contour conversion and object processing.
+    """Convert contour messages to domain objects and run detection pipeline.
+
+    Attributes
+    ----------
+    logger
+        ROS logger instance.
+    get_t : callable
+        Returns current time in seconds since node start.
+    object_processor : ObjectProcessor
+        Handles buffering, DBSCAN clustering, and temporal stability.
     """
 
     def __init__(self, logger, get_t_func):
-        """
-        Args:
-            logger: ROS logger for logging messages
-            get_t_func: Function that returns current time in seconds
+        """Initialize the brain processor.
+
+        Arguments
+        ---------
+        logger
+            ROS logger for logging messages.
+        get_t_func : callable
+            Function that returns current time in seconds.
         """
         self.logger = logger
         self.get_t = get_t_func
 
         self.object_processor = ObjectProcessor(logger, get_t_func)
 
-    def _color_to_object_type(self, color):
-        """Helper function to convert contour color to ObjectType."""
-        if color == ContourInfoMsg.YELLOW:
-            return ObjectType.YELLOW_BLOCK
-        elif color == ContourInfoMsg.BLUE:
-            return ObjectType.BLUE_BLOCK
-        elif color == ContourInfoMsg.GREEN:
-            return ObjectType.GREEN_BLOCK
-        elif color == ContourInfoMsg.RED:
-            return ObjectType.RED_BLOCK
-        else:
-            return None
+    # ── Public API ────────────────────────────────────────────────────
 
     def convert_contour_msgs_to_objects(
         self,
         contour_msgs: list[ContourInfoMsg]
     ) -> list[Object]:
-        """
-        Convert ROS ContourInfoMsg list to internal Object list.
+        """Convert ROS ContourInfoMsg list to internal Object list.
 
-        Args:
-            contour_msgs: List of ContourInfoMsg from detector
+        Arguments
+        ---------
+        contour_msgs : list[ContourInfoMsg]
+            Raw contour messages from the detector node.
 
-        Returns:
-            List of Object instances
+        Returns
+        -------
+        list[Object]
+            Domain objects with world-frame positions and types.
         """
         objects = []
         t_now = self.get_t()
@@ -75,7 +80,10 @@ class BrainProcessor:
                     frame_idx=msg.frame_idx,
                     obj_type=obj_type,
                     center_xyz=(msg.center_x, msg.center_y, 0.0),
-                    quaternion=(msg.quaternion.x, msg.quaternion.y, msg.quaternion.z, msg.quaternion.w),
+                    quaternion=(
+                        msg.quaternion.x, msg.quaternion.y,
+                        msg.quaternion.z, msg.quaternion.w,
+                    ),
                     angle=msg.angle,
                     corner_xys=corner_xys,
                 )
@@ -85,13 +93,34 @@ class BrainProcessor:
         return objects
 
     def process_objects(self, objects: list[Object]) -> list[Object]:
-        """
-        Process objects through the detection pipeline.
+        """Run objects through the full detection pipeline.
 
-        Args:
-            objects: Raw objects from contour conversion
+        Arguments
+        ---------
+        objects : list[Object]
+            Raw objects from contour conversion.
 
-        Returns:
-            List of detected stable objects
+        Returns
+        -------
+        list[Object]
+            Stable, deduplicated objects ready for downstream use.
         """
         return self.object_processor.process_contours(objects)
+
+    # ── Private helpers ───────────────────────────────────────────────
+
+    def _color_to_object_type(self, color):
+        """Map a ContourInfoMsg color constant to an ObjectType enum value.
+
+        Returns None for unrecognized colors.
+        """
+        if color == ContourInfoMsg.YELLOW:
+            return ObjectType.YELLOW_BLOCK
+        elif color == ContourInfoMsg.BLUE:
+            return ObjectType.BLUE_BLOCK
+        elif color == ContourInfoMsg.GREEN:
+            return ObjectType.GREEN_BLOCK
+        elif color == ContourInfoMsg.RED:
+            return ObjectType.RED_BLOCK
+        else:
+            return None

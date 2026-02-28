@@ -16,14 +16,18 @@ from legobuilder.config import WorldMapConfig
 
 @dataclass(frozen=True)
 class HeightResult:
-    """Result from ``query_height()``.
+    """Result from query_height().
 
-    Attributes:
-        max_z: Maximum Z (height) among passing voxels, in world frame.
-        voxel_count: Number of voxels that passed the confidence and
-            observation-count filters.
-        mean_log_odds: Mean log-odds of passing voxels, indicating overall
-            confidence in the height measurement.
+    Attributes
+    ----------
+    max_z : float
+        Maximum Z (height) among passing voxels, in world frame.
+    voxel_count : int
+        Number of voxels that passed the confidence and
+        observation-count filters.
+    mean_log_odds : float
+        Mean log-odds of passing voxels, indicating overall
+        confidence in the height measurement.
     """
 
     max_z: float
@@ -34,32 +38,34 @@ class HeightResult:
 class VoxelStore:
     """Sparse voxel grid with Bayesian occupancy, decay, and frustum miss.
 
-    Storage is keyed by integer ``(ix, iy, iz)`` tuples derived from
+    Storage is keyed by integer (ix, iy, iz) tuples derived from
     world-frame coordinates.  Parallel arrays hold per-voxel state: log-odds
     occupancy, observation count, last-seen scan index, and RGB color.
 
-    Each ``integrate()`` call runs the full probabilistic pipeline:
+    Each integrate() call runs the full probabilistic pipeline:
 
-    1. **Decay** -- multiplicative confidence decay on stale positive log-odds
-    2. **Hit update** -- log-odds addition with clamping to ``[L_MIN, L_MAX]``
-       and observation count capped at ``obs_count_max``
-    3. **Frustum miss** -- penalty for confident voxels in the camera's field
+    1. Decay -- multiplicative confidence decay on stale positive log-odds
+    2. Hit update -- log-odds addition with clamping to [L_MIN, L_MAX]
+       and observation count capped at obs_count_max
+    3. Frustum miss -- penalty for confident voxels in the camera's field
        of view but not observed this scan
-    4. **Pruning** -- periodic garbage collection of dead voxels (near L_MIN)
+    4. Pruning -- periodic garbage collection of dead voxels (near L_MIN)
 
     The grid doubles its backing arrays on demand so that typical integrate()
     calls involve only bulk numpy operations plus a dict-membership check over
     the (usually 1-10 K) unique voxels per frame.
     """
 
-    # -- Construction / reset ------------------------------------------------
+    # ── Construction / Reset ─────────────────────────────────────────────
 
     def __init__(self, config: Optional[WorldMapConfig] = None, logger=None) -> None:
         """Initialise the voxel store.
 
-        Args:
-            config: World-map configuration.  Falls back to default
-                ``WorldMapConfig()`` when *None*.
+        Arguments
+        ---------
+        config : WorldMapConfig, optional
+            World-map configuration.  Falls back to default
+            WorldMapConfig() when *None*.
         """
         self._config = config or WorldMapConfig()
         self.logger = logger
@@ -120,7 +126,7 @@ class VoxelStore:
             self._kf_var = None
             self._kf_n = None
 
-    # -- State restoration ---------------------------------------------------
+    # ── State Restoration ────────────────────────────────────────────────
 
     def _restore_from_arrays(
         self,
@@ -137,19 +143,29 @@ class VoxelStore:
         """Bulk-restore internal state from saved arrays.
 
         Called by :meth:`WorldMap.load()` to reconstruct a VoxelStore from
-        a persisted ``.npz`` file.  The caller is responsible for ensuring
+        a persisted .npz file.  The caller is responsible for ensuring
         array shapes and dtypes are consistent.
 
-        Args:
-            keys: ``(N, 3)`` int32 voxel index keys.
-            log_odds: ``(N,)`` float32 log-odds occupancy values.
-            obs_count: ``(N,)`` int32 observation counts.
-            last_scan: ``(N,)`` int32 last-seen scan indices.
-            colors: ``(N, 3)`` float32 RGB colours in ``[0, 1]``.
-            scan_index: Global scan counter to restore.
-            kf_mean: ``(N, 3)`` float64 Kalman position estimates (optional).
-            kf_var: ``(N, 3)`` float64 Kalman position variances (optional).
-            kf_n: ``(N,)`` int32 Kalman observation counts (optional).
+        Arguments
+        ---------
+        keys : np.ndarray
+            (N, 3) int32 voxel index keys.
+        log_odds : np.ndarray
+            (N,) float32 log-odds occupancy values.
+        obs_count : np.ndarray
+            (N,) int32 observation counts.
+        last_scan : np.ndarray
+            (N,) int32 last-seen scan indices.
+        colors : np.ndarray
+            (N, 3) float32 RGB colours in [0, 1].
+        scan_index : int
+            Global scan counter to restore.
+        kf_mean : np.ndarray, optional
+            (N, 3) float64 Kalman position estimates.
+        kf_var : np.ndarray, optional
+            (N, 3) float64 Kalman position variances.
+        kf_n : np.ndarray, optional
+            (N,) int32 Kalman observation counts.
         """
         n = len(keys)
 
@@ -178,7 +194,7 @@ class VoxelStore:
             self._kf_var[:n] = kf_var
             self._kf_n[:n] = kf_n
 
-    # -- Properties ----------------------------------------------------------
+    # ── Properties ────────────────────────────────────────────────────────
 
     @property
     def scan_index(self) -> int:
@@ -206,7 +222,7 @@ class VoxelStore:
         per_voxel_dict = 100  # approximate CPython overhead
         return self._size * (per_voxel_array + per_voxel_dict)
 
-    # -- Dunder helpers ------------------------------------------------------
+    # ── Dunder Helpers ────────────────────────────────────────────────────
 
     def __len__(self) -> int:
         """Return the number of active voxels."""
@@ -216,17 +232,21 @@ class VoxelStore:
         """Check whether *key* (ix, iy, iz) exists in the store."""
         return key in self._voxels
 
-    # -- Single-voxel access -------------------------------------------------
+    # ── Single-voxel Access ──────────────────────────────────────────────
 
     def get_voxel(self, key: tuple[int, int, int]) -> Optional[dict]:
         """Return per-voxel state for *key*, or *None* if absent.
 
-        Args:
-            key: Integer voxel index ``(ix, iy, iz)``.
+        Arguments
+        ---------
+        key : tuple[int, int, int]
+            Integer voxel index (ix, iy, iz).
 
-        Returns:
-            Dict with ``'log_odds'``, ``'obs_count'``, ``'last_scan'``,
-            ``'color'`` entries, or *None*.
+        Returns
+        -------
+        dict or None
+            Dict with 'log_odds', 'obs_count', 'last_scan',
+            'color' entries, or *None*.
         """
         idx = self._voxels.get(key)
         if idx is None:
@@ -243,15 +263,17 @@ class VoxelStore:
             result["kf_n"] = int(self._kf_n[idx])
         return result
 
-    # -- Bulk data access ----------------------------------------------------
+    # ── Bulk Data Access ──────────────────────────────────────────────────
 
     def get_all_data(self) -> dict[str, np.ndarray]:
         """Return all per-voxel data as sliced numpy arrays.
 
-        Returns:
-            Dict with keys ``'keys'`` (Nx3 int32), ``'centers'`` (Nx3 float64),
-            ``'log_odds'`` (N float32), ``'obs_count'`` (N int32),
-            ``'last_scan'`` (N int32), ``'colors'`` (Nx3 float32).
+        Returns
+        -------
+        dict[str, np.ndarray]
+            Dict with keys 'keys' (Nx3 int32), 'centers' (Nx3 float64),
+            'log_odds' (N float32), 'obs_count' (N int32),
+            'last_scan' (N int32), 'colors' (Nx3 float32).
         """
         n = self._size
         if n == 0:
@@ -302,19 +324,23 @@ class VoxelStore:
     def voxel_center(self, key: tuple[int, int, int]) -> np.ndarray:
         """Return the 3-D world position of *key*'s voxel centre.
 
-        Args:
-            key: Integer voxel index ``(ix, iy, iz)``.
+        Arguments
+        ---------
+        key : tuple[int, int, int]
+            Integer voxel index (ix, iy, iz).
 
-        Returns:
-            Length-3 float64 array ``[x, y, z]``.
+        Returns
+        -------
+        np.ndarray
+            Length-3 float64 array [x, y, z].
         """
         res = self._config.voxel_resolution
         return (np.array(key, dtype=np.float64) + 0.5) * res + self._bounds_min
 
-    # -- Queries and clearing ------------------------------------------------
+    # ── Queries and Clearing ─────────────────────────────────────────────
 
     def _empty_query_result(self) -> dict[str, np.ndarray]:
-        """Return empty dict-of-arrays matching ``query_region`` format."""
+        """Return empty dict-of-arrays matching query_region format."""
         return {
             'centers': np.empty((0, 3), dtype=np.float64),
             'colors': np.empty((0, 3), dtype=np.float32),
@@ -331,24 +357,32 @@ class VoxelStore:
         obs_min: int = 2,
         confidence_min: Optional[float] = None,
     ) -> Optional[HeightResult]:
-        """Query maximum height in a cylindrical column around ``(x, y)``.
+        """Query maximum height in a cylindrical column around (x, y).
 
-        Only voxels that pass **both** the confidence threshold and the
+        Only voxels that pass both the confidence threshold and the
         observation-count gate are considered.  This ensures that noisy
         single-frame detections do not produce spurious height answers.
 
-        Args:
-            x: Query X position in world frame.
-            y: Query Y position in world frame.
-            radius: XY search radius (metres).
-            obs_min: Minimum observation count (inclusive).  Default 2
-                ensures single-observation voxels are excluded.
-            confidence_min: Log-odds threshold.  ``None`` uses
-                ``WorldMapConfig.confidence_threshold``.
+        Arguments
+        ---------
+        x : float
+            Query X position in world frame.
+        y : float
+            Query Y position in world frame.
+        radius : float
+            XY search radius (metres).
+        obs_min : int
+            Minimum observation count (inclusive).  Default 2
+            ensures single-observation voxels are excluded.
+        confidence_min : float, optional
+            Log-odds threshold.  None uses
+            WorldMapConfig.confidence_threshold.
 
-        Returns:
-            A :class:`HeightResult` with ``max_z``, ``voxel_count``, and
-            ``mean_log_odds``; or ``None`` if no voxels pass the filters.
+        Returns
+        -------
+        HeightResult or None
+            A :class:`HeightResult` with max_z, voxel_count, and
+            mean_log_odds; or None if no voxels pass the filters.
         """
         n = self._size
         if n == 0:
@@ -395,20 +429,28 @@ class VoxelStore:
 
         Returns all voxel state (centers, colors, log-odds, obs-count, keys)
         for voxels within the XY radius and Z range that pass the confidence
-        gate.  Does **not** apply observation-count gating.
+        gate.  Does not apply observation-count gating.
 
-        Args:
-            xy_center: Length-2 array ``[x, y]`` in world frame.
-            radius: XY search radius (metres).
-            z_min: Minimum Z (inclusive).
-            z_max: Maximum Z (inclusive).
-            confidence_min: Log-odds threshold.  ``None`` uses
-                ``WorldMapConfig.confidence_threshold``.
+        Arguments
+        ---------
+        xy_center : np.ndarray
+            Length-2 array [x, y] in world frame.
+        radius : float
+            XY search radius (metres).
+        z_min : float
+            Minimum Z (inclusive).
+        z_max : float
+            Maximum Z (inclusive).
+        confidence_min : float, optional
+            Log-odds threshold.  None uses
+            WorldMapConfig.confidence_threshold.
 
-        Returns:
-            Dict of numpy arrays with keys ``'centers'`` (Nx3 float64),
-            ``'colors'`` (Nx3 float32), ``'log_odds'`` (N float32),
-            ``'obs_count'`` (N int32), ``'keys'`` (Nx3 int32).  Empty
+        Returns
+        -------
+        dict[str, np.ndarray]
+            Dict of numpy arrays with keys 'centers' (Nx3 float64),
+            'colors' (Nx3 float32), 'log_odds' (N float32),
+            'obs_count' (N int32), 'keys' (Nx3 int32).  Empty
             arrays (N=0) when no voxels pass the filters.
         """
         n = self._size
@@ -450,14 +492,19 @@ class VoxelStore:
         """Remove all voxels within a sphere.
 
         Used by the brain to instantly suppress ghost blocks after a pick.
-        Voxels are **deleted** (not reset to ``L_MIN``), and the backing
+        Voxels are deleted (not reset to L_MIN), and the backing
         arrays are compacted via :meth:`_compact`.
 
-        Args:
-            center: Length-3 array ``[x, y, z]`` in world frame.
-            radius: Spherical clearing radius (metres).
+        Arguments
+        ---------
+        center : np.ndarray
+            Length-3 array [x, y, z] in world frame.
+        radius : float
+            Spherical clearing radius (metres).
 
-        Returns:
+        Returns
+        -------
+        int
             Number of voxels removed.
         """
         n = self._size
@@ -480,7 +527,7 @@ class VoxelStore:
         keep_mask = ~clear_mask
         return self._compact(keep_mask)
 
-    # -- Integration ---------------------------------------------------------
+    # ── Integration ──────────────────────────────────────────────────────
 
     def integrate(
         self,
@@ -493,29 +540,35 @@ class VoxelStore:
         Full probabilistic pipeline:
 
         1. Increment scan index
-        2. **Decay** stale positive log-odds (multiplicative)
+        2. Decay stale positive log-odds (multiplicative)
         3. Transform points from camera to world frame
         4. Normalise colours, clip to workspace bounds
         5. Voxelise and deduplicate
-        6. **Hit update** with clamping to ``[L_MIN, L_MAX]`` and obs_count cap
+        6. Hit update with clamping to [L_MIN, L_MAX] and obs_count cap
         7. Insert new voxels
-        8. **Frustum miss** penalty for confident in-view unobserved voxels
-        9. **Prune** dead voxels periodically
+        8. Frustum miss penalty for confident in-view unobserved voxels
+        9. Prune dead voxels periodically
 
-        Args:
-            points: ``(N, 3)`` float array of XYZ in **camera** frame.
-            colors: ``(N, 3)`` float or uint8 array of RGB per point.
-            T_world_camera: ``(4, 4)`` homogeneous camera-to-world transform.
+        Arguments
+        ---------
+        points : np.ndarray
+            (N, 3) float array of XYZ in camera frame.
+        colors : np.ndarray
+            (N, 3) float or uint8 array of RGB per point.
+        T_world_camera : np.ndarray
+            (4, 4) homogeneous camera-to-world transform.
 
-        Returns:
-            Number of **new** voxels created by this call.
+        Returns
+        -------
+        int
+            Number of new voxels created by this call.
         """
         self._scan_index += 1
 
-        # -- 1. Decay (before any hit processing) ---------------------------
+        # ── 1. Decay (before any hit processing) ─────────────────────
         self._apply_decay()
 
-        # -- Early exit on empty input --------------------------------------
+        # ── Early exit on empty input ─────────────────────────────────
         if len(points) == 0:
             # Still apply frustum miss and pruning even with no new points
             observed_mask = np.zeros(self._size, dtype=bool)
@@ -523,17 +576,17 @@ class VoxelStore:
             self._maybe_prune()
             return 0
 
-        # -- 2. Transform to world frame ------------------------------------
+        # ── 2. Transform to world frame ──────────────────────────────
         R = T_world_camera[:3, :3]
         t = T_world_camera[:3, 3]
         points_world = (R @ points.T).T + t
 
-        # -- 3. Normalise colours to float32 [0, 1] ------------------------
+        # ── 3. Normalise colours to float32 [0, 1] ──────────────────
         colors = np.asarray(colors, dtype=np.float32)
         if colors.size > 0 and colors.max() > 1.0:
             colors = colors / 255.0
 
-        # -- 4. Clip to cylindrical workspace bounds -------------------------
+        # ── 4. Clip to cylindrical workspace bounds ──────────────────
         cfg = self._config
         dxy = points_world[:, :2] - cfg.workspace_base_xy
         r_xy = np.sqrt(dxy[:, 0]**2 + dxy[:, 1]**2)
@@ -555,10 +608,10 @@ class VoxelStore:
             self._maybe_prune()
             return 0
 
-        # -- 5. Voxelise ----------------------------------------------------
+        # ── 5. Voxelise ──────────────────────────────────────────────
         voxel_keys = self._world_to_voxel(points_world)
 
-        # -- 6. Deduplicate (last-write-wins for colour) --------------------
+        # ── 6. Deduplicate (last-write-wins for colour) ──────────────
         unique_keys, inverse = np.unique(
             voxel_keys, axis=0, return_inverse=True
         )
@@ -566,7 +619,7 @@ class VoxelStore:
         last_colors = np.zeros((n_unique, 3), dtype=np.float32)
         last_colors[inverse] = colors  # last-write-wins
 
-        # -- 6b. Per-voxel averaged measurements (Kalman) -------------------
+        # ── 6b. Per-voxel averaged measurements (Kalman) ─────────────
         if self._config.kalman_enabled and self._kf_mean is not None:
             mean_positions = np.zeros((n_unique, 3), dtype=np.float64)
             point_counts = np.zeros(n_unique, dtype=np.int32)
@@ -574,7 +627,7 @@ class VoxelStore:
             np.add.at(point_counts, inverse, 1)
             mean_positions /= point_counts[:, np.newaxis]
 
-        # -- 7. Separate existing vs new voxels -----------------------------
+        # ── 7. Separate existing vs new voxels ────────────────────────
         existing_indices = []  # parallel-array indices for existing voxels
         existing_unique = []   # which unique-key row maps to existing
         new_unique = []        # which unique-key row is new
@@ -590,7 +643,7 @@ class VoxelStore:
             else:
                 new_unique.append(i)
 
-        # -- 8. Hit update with clamping (existing voxels) ------------------
+        # ── 8. Hit update with clamping (existing voxels) ─────────────
         if existing_indices:
             ei = np.array(existing_indices, dtype=np.intp)
             eu = np.array(existing_unique, dtype=np.intp)
@@ -650,7 +703,7 @@ class VoxelStore:
                     self._kf_var[rst_ei] = var_init
                     self._kf_n[rst_ei] = 1
 
-        # -- 9. Insert new voxels -------------------------------------------
+        # ── 9. Insert new voxels ─────────────────────────────────────
         old_size = self._size
         n_new = len(new_unique)
         if n_new > 0:
@@ -689,28 +742,32 @@ class VoxelStore:
 
             self._size = end
 
-        # -- 10. Build observed_mask ----------------------------------------
+        # ── 10. Build observed_mask ──────────────────────────────────
         observed_mask = np.zeros(self._size, dtype=bool)
         if existing_indices:
             observed_mask[np.array(existing_indices, dtype=np.intp)] = True
         if n_new > 0:
             observed_mask[old_size:self._size] = True
 
-        # -- 11. Frustum miss -----------------------------------------------
+        # ── 11. Frustum miss ─────────────────────────────────────────
         self._apply_frustum_miss(T_world_camera, observed_mask)
 
-        # -- 12. Periodic pruning -------------------------------------------
+        # ── 12. Periodic pruning ─────────────────────────────────────
         self._maybe_prune()
 
         return n_new
 
-    # -- Probabilistic helpers ------------------------------------
+    # ── Probabilistic Helpers ─────────────────────────────────────────
 
     def _apply_decay(self) -> None:
-        """Apply proportional (multiplicative) decay to stale voxels.
+        """Apply multiplicative decay to stale positive-confidence voxels.
 
-        Only decays positive log-odds.  Negative log-odds (known-free) are
-        left untouched to avoid drifting them toward zero.
+        Prevents ghost voxels from persisting indefinitely when an object
+        moves or is removed.  Only positive log-odds are decayed -- negative
+        log-odds (known-free space) are left untouched to avoid drifting
+        them toward zero.  When a voxel's log-odds decays below the
+        confidence threshold, its Kalman state is reset so the next
+        observation reinitialises the position estimate from scratch.
         """
         n = self._size
         if n == 0:
@@ -740,12 +797,20 @@ class VoxelStore:
         T_world_camera: np.ndarray,
         observed_mask: np.ndarray,
     ) -> None:
-        """Apply miss penalty to confident voxels in frustum but not observed.
+        """Apply miss penalty to confident voxels visible but not observed.
 
-        Args:
-            T_world_camera: ``(4, 4)`` camera-to-world homogeneous transform.
-            observed_mask: Boolean array of size ``self._size``.  ``True``
-                for voxels that were hit or newly inserted this scan.
+        If a confident voxel falls within the camera's field-of-view
+        frustum but was not hit by any point this scan, it receives a
+        negative log-odds update.  This accelerates removal of voxels
+        representing objects that have moved out of view or been picked.
+
+        Arguments
+        ---------
+        T_world_camera : np.ndarray
+            (4, 4) camera-to-world homogeneous transform.
+        observed_mask : np.ndarray
+            Boolean array of size self._size.  True for voxels
+            that were hit or newly inserted this scan.
         """
         n = self._size
         if n == 0:
@@ -789,7 +854,9 @@ class VoxelStore:
     def _maybe_prune(self) -> int:
         """Prune dead voxels if at prune interval.
 
-        Returns:
+        Returns
+        -------
+        int
             Number of voxels pruned.
         """
         if self._scan_index % self._config.prune_interval != 0:
@@ -804,17 +871,23 @@ class VoxelStore:
         return self._compact(keep_mask)
 
     def _compact(self, keep_mask: np.ndarray) -> int:
-        """Remove voxels where *keep_mask* is ``False``.
+        """Remove voxels where *keep_mask* is False and defragment.
 
-        Compacts all parallel arrays (``_log_odds``, ``_obs_count``,
-        ``_last_scan``, ``_colors``, ``_keys``), zeros freed slots, and
-        rebuilds the ``_voxels`` dict with updated indices.
+        Compacts all parallel arrays (_log_odds, _obs_count,
+        _last_scan, _colors, _keys), zeros freed slots, and
+        rebuilds the _voxels dict with updated indices.  This keeps
+        the backing arrays contiguous so vectorised operations remain
+        efficient after pruning or region clearing.
 
-        Args:
-            keep_mask: Boolean array of length ``self._size``.  ``True`` for
-                voxels to keep.
+        Arguments
+        ---------
+        keep_mask : np.ndarray
+            Boolean array of length self._size.  True for
+            voxels to keep.
 
-        Returns:
+        Returns
+        -------
+        int
             Number of voxels removed.
         """
         n = self._size
@@ -859,16 +932,20 @@ class VoxelStore:
         self._size = n_keep
         return n_removed
 
-    # -- Private helpers -----------------------------------------------------
+    # ── Private Helpers ───────────────────────────────────────────────────
 
     def _world_to_voxel(self, points: np.ndarray) -> np.ndarray:
         """Convert Nx3 world-frame points to Nx3 integer voxel indices.
 
-        Args:
-            points: ``(N, 3)`` float array in world frame (already clipped).
+        Arguments
+        ---------
+        points : np.ndarray
+            (N, 3) float array in world frame (already clipped).
 
-        Returns:
-            ``(N, 3)`` int32 array of voxel indices.
+        Returns
+        -------
+        np.ndarray
+            (N, 3) int32 array of voxel indices.
         """
         return np.floor(
             (points - self._bounds_min) / self._config.voxel_resolution
@@ -894,7 +971,7 @@ class VoxelStore:
         self._capacity = new_cap
 
 
-# -- Module-level helpers (avoid method overhead in hot path) ----------------
+# ── Module-level Helpers ──────────────────────────────────────────────
 
 def _resize_1d(arr: np.ndarray, new_len: int) -> np.ndarray:
     """Return a new array of *new_len* with existing data copied."""

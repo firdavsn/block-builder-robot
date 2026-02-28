@@ -86,6 +86,7 @@ CATKIN_IGNORE
 .vscode/
 data/rosbags/
 .claude/
+CLAUDE.md
 .planning/
 depth-anything-3/*
 uv.lock

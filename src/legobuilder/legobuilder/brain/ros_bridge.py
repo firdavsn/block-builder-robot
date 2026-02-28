@@ -22,9 +22,7 @@ from legobuilder.kinematics.trajectory import TrajectoryState
 from legobuilder.config import NUM_DOFS, JOINT_NAMES
 
 
-# ---------------------------------------------------------------------------
-# IK request / response helpers
-# ---------------------------------------------------------------------------
+# ── IK request / response helpers ────────────────────────────────────
 
 def build_ik_request(
     trajectory_states: list[TrajectoryState],
@@ -34,16 +32,22 @@ def build_ik_request(
 ) -> IKRequestMsg:
     """Build an IKRequestMsg from trajectory states.
 
-    Args:
-        trajectory_states: List of TrajectoryState objects describing the
-            desired waypoints.
-        request_type: One of IKRequestMsg.REQUEST_PRIMARY, etc.
-        request_id: Unique string identifier for this request.
-        stamp: A ROS ``builtin_interfaces/Time`` message (e.g. from
-            ``clock.now().to_msg()``).
+    Arguments
+    ---------
+    trajectory_states : list[TrajectoryState]
+        Desired waypoints for the IK solver.
+    request_type : int
+        One of IKRequestMsg.REQUEST_PRIMARY, etc.
+    request_id : str
+        Unique string identifier for this request.
+    stamp
+        A ROS builtin_interfaces/Time message (e.g. from
+        clock.now().to_msg()).
 
-    Returns:
-        A fully populated IKRequestMsg ready to publish.
+    Returns
+    -------
+    IKRequestMsg
+        A fully populated message ready to publish.
     """
     msg = IKRequestMsg()
     msg.header.stamp = stamp
@@ -64,25 +68,21 @@ def build_ik_request(
     for state in trajectory_states:
         ms = state.final_state
         if ms.q is not None:
-            # Already has joint solution -- pass through
             needs_ik.append(False)
             q_preset.extend(ms.q.tolist())
             qd_preset.extend(
                 ms.qd.tolist() if ms.qd is not None else [0.0] * NUM_DOFS
             )
-            # Fill placeholders for Cartesian fields
             positions.extend([0.0, 0.0, 0.0])
             tilts.append(0.0)
             rolls.append(0.0)
             gripper_open.append(ms.gripper_open)
         else:
-            # Needs IK
             needs_ik.append(True)
             positions.extend(ms.p.tolist())
             tilts.append(float(ms.o[0]))
             rolls.append(float(ms.o[1]))
             gripper_open.append(ms.gripper_open)
-            # Fill placeholders for preset fields
             q_preset.extend([0.0] * NUM_DOFS)
             qd_preset.extend([0.0] * NUM_DOFS)
 
@@ -118,14 +118,18 @@ def apply_ik_solutions(
     """Fill solved joint angles from an IK response into trajectory states.
 
     Mutates *trajectory_states* in place (same semantics as
-    ``BrainNode._apply_ik_solutions``).
+    BrainNode._apply_ik_solutions).
 
-    Args:
-        trajectory_states: The states whose ``final_state.q`` / ``final_state.qd``
-            will be filled.
-        q_solutions: Flat list of joint angles returned by the IK solver
-            (length = ``len(trajectory_states) * num_dofs``).
-        num_dofs: Number of degrees of freedom per state.
+    Arguments
+    ---------
+    trajectory_states : list[TrajectoryState]
+        The states whose final_state.q / final_state.qd
+        will be filled.
+    q_solutions : list[float]
+        Flat list of joint angles returned by the IK solver
+        (length = len(trajectory_states) * num_dofs).
+    num_dofs : int
+        Number of degrees of freedom per state.
     """
     for i, state in enumerate(trajectory_states):
         q = np.array(q_solutions[i * num_dofs:(i + 1) * num_dofs])
@@ -134,9 +138,7 @@ def apply_ik_solutions(
             state.final_state.qd = np.zeros(num_dofs)
 
 
-# ---------------------------------------------------------------------------
-# Trajectory command
-# ---------------------------------------------------------------------------
+# ── Trajectory command ───────────────────────────────────────────────
 
 def build_trajectory_command(
     states: list[TrajectoryState],
@@ -145,14 +147,20 @@ def build_trajectory_command(
 ) -> TrajectoryCommandMsg:
     """Build a TrajectoryCommandMsg from a list of TrajectoryState objects.
 
-    Args:
-        states: Waypoints to pack into the message.
-        command: One of ``TrajectoryCommandMsg.COMMAND_APPEND_FRONT``,
-            ``COMMAND_APPEND_BACK``, or ``COMMAND_REPLACE``.
-        stamp: A ROS ``builtin_interfaces/Time`` message.
+    Arguments
+    ---------
+    states : list[TrajectoryState]
+        Waypoints to pack into the message.
+    command : int
+        One of TrajectoryCommandMsg.COMMAND_APPEND_FRONT,
+        COMMAND_APPEND_BACK, or COMMAND_REPLACE.
+    stamp
+        A ROS builtin_interfaces/Time message.
 
-    Returns:
-        A fully populated TrajectoryCommandMsg ready to publish.
+    Returns
+    -------
+    TrajectoryCommandMsg
+        A fully populated message ready to publish.
     """
     msg = TrajectoryCommandMsg()
     msg.header = Header()
@@ -163,7 +171,6 @@ def build_trajectory_command(
     for state in states:
         state_msg = TrajectoryStateMsg()
 
-        # Joint space (ensure float values for ROS message)
         state_msg.q = (
             [float(x) for x in state.final_state.q]
             if state.final_state.q is not None
@@ -175,7 +182,6 @@ def build_trajectory_command(
             else [0.0] * len(JOINT_NAMES)
         )
 
-        # Cartesian space
         if state.final_state.p is not None:
             state_msg.p = Point(
                 x=float(state.final_state.p[0]),
@@ -194,7 +200,6 @@ def build_trajectory_command(
         else:
             state_msg.pd = Vector3()
 
-        # Timing (ensure float values for ROS message)
         state_msg.min_duration = (
             float(state.min_duration) if state.min_duration is not None else 0.0
         )
@@ -210,9 +215,7 @@ def build_trajectory_command(
     return msg
 
 
-# ---------------------------------------------------------------------------
-# Grip check
-# ---------------------------------------------------------------------------
+# ── Grip check ───────────────────────────────────────────────────────
 
 def build_grip_check_request(
     request_id: str,
@@ -220,12 +223,17 @@ def build_grip_check_request(
 ) -> GripCheckRequestMsg:
     """Build a GripCheckRequestMsg.
 
-    Args:
-        request_id: Unique identifier for this grip check.
-        stamp: A ROS ``builtin_interfaces/Time`` message.
+    Arguments
+    ---------
+    request_id : str
+        Unique identifier for this grip check.
+    stamp
+        A ROS builtin_interfaces/Time message.
 
-    Returns:
-        A populated GripCheckRequestMsg ready to publish.
+    Returns
+    -------
+    GripCheckRequestMsg
+        A populated message ready to publish.
     """
     msg = GripCheckRequestMsg()
     msg.header.stamp = stamp
@@ -233,9 +241,7 @@ def build_grip_check_request(
     return msg
 
 
-# ---------------------------------------------------------------------------
-# Scan request
-# ---------------------------------------------------------------------------
+# ── Scan request ─────────────────────────────────────────────────────
 
 def build_scan_request(
     request_id: str,
@@ -244,15 +250,20 @@ def build_scan_request(
 ) -> ScanRequestMsg:
     """Build a ScanRequestMsg with a flattened 4x4 camera-to-world matrix.
 
-    Args:
-        request_id: Unique identifier for this scan.
-        camera_to_world: A 4x4 numpy array representing the camera-to-world
-            transform.
-        stamp: An optional ROS ``builtin_interfaces/Time`` message.  If
-            ``None`` the header stamp is left at its default (zero).
+    Arguments
+    ---------
+    request_id : str
+        Unique identifier for this scan.
+    camera_to_world : np.ndarray
+        A 4x4 numpy array representing the camera-to-world transform.
+    stamp
+        An optional ROS builtin_interfaces/Time message.  If
+        None the header stamp is left at its default (zero).
 
-    Returns:
-        A populated ScanRequestMsg ready to publish.
+    Returns
+    -------
+    ScanRequestMsg
+        A populated message ready to publish.
     """
     msg = ScanRequestMsg()
     msg.request_id = request_id

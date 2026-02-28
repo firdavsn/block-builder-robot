@@ -1,4 +1,11 @@
-"""Kinematic chain utilities for forward kinematics, Jacobian, and inverse kinematics."""
+"""Generic kinematic chain parsed from URDF with FK, Jacobian, and IK.
+
+Reads a URDF robot description from the /robot_description ROS topic,
+extracts the chain of joints between a specified base frame and tip frame,
+and provides forward-kinematics (FK), linear/angular Jacobians, and two
+inverse-kinematics (IK) solvers: Newton-Raphson iterative and real-time
+velocity-based.
+"""
 
 import enum
 import rclpy
@@ -15,17 +22,34 @@ from legobuilder.kinematics.trajectory_utils import goto5
 from legobuilder.config import Q_READY, IK_MAX_ITERATIONS, IK_TOLERANCE, IK_SIM_DT
 
 
+# ── Module-Level Helpers ─────────────────────────────────────────────
+
 def _info(node, string):
+    """Log an info message prefixed with 'KinematicChain'."""
     node.get_logger().info("KinematicChain: " + string)
 
 
 def _error(node, string):
+    """Log an error and raise an exception."""
     node.get_logger().error("KinematicChain: " + string)
     raise Exception(string)
 
 
 def _read_urdf(node):
-    """Read URDF from /robot_description topic."""
+    """Read the URDF XML string from the /robot_description topic.
+
+    Blocks (spinning the node) until the message arrives.
+
+    Arguments
+    ---------
+    node : Node
+        ROS node used for subscription and spinning.
+
+    Returns
+    -------
+    str
+        Raw URDF XML string.
+    """
     _info(node, "Waiting for the URDF to be published...")
 
     html = None
@@ -46,14 +70,34 @@ def _read_urdf(node):
 
 
 def _parse_urdf(node, html, baseframe, tipframe):
-    """Parse URDF to find kinematic chain from baseframe to tipframe."""
+    """Parse URDF XML and extract the joint chain from base to tip.
+
+    Walks backwards from *tipframe* to *baseframe* through parent-child
+    joint relationships and returns an ordered list of URDFStep
+    objects representing each joint.
+
+    Arguments
+    ---------
+    node : Node
+        ROS node for logging.
+    html : str
+        Raw URDF XML string.
+    baseframe : str
+        Name of the base link.
+    tipframe : str
+        Name of the tip link.
+
+    Returns
+    -------
+    list[URDFStep]
+        Ordered joint steps from base to tip.
+    """
     robot = Robot.from_xml_string(html)
     _info(node, "Processing URDF for robot '%s'" % robot.name)
     _info(node, "Building chain from '%s' to '%s'" % (baseframe, tipframe))
 
     chain = []
 
-    # Walk backwards from tip to base (each child has one parent)
     frame = tipframe
     while frame != baseframe:
         joints = [j for j in robot.joints if j.child == frame]
@@ -67,7 +111,6 @@ def _parse_urdf(node, html, baseframe, tipframe):
             _error(node, "Joint '%s' connects '%s' to itself" % (joint.name, frame))
         frame = joint.parent
 
-        # Determine joint type
         if joint.type == 'revolute' or joint.type == 'continuous':
             type = JointType.REVOLUTE
         elif joint.type == 'prismatic':
@@ -77,7 +120,6 @@ def _parse_urdf(node, html, baseframe, tipframe):
         else:
             _error(node, "Joint '%s' has unknown type '%s'" % (joint.name, joint.type))
 
-        # Get axis (if applicable)
         if type is JointType.FIXED:
             nlocal = None
         else:
@@ -87,7 +129,6 @@ def _parse_urdf(node, html, baseframe, tipframe):
                 _info(node, "WARNING Joint '%s' axis needed normalization" % joint.name)
             nlocal = nlocal / mag
 
-        # Get transform
         if joint.origin is None:
             _info(node, "WARNING Joint '%s' has no <origin>" % joint.name)
             Tshift = Teye()
@@ -98,8 +139,26 @@ def _parse_urdf(node, html, baseframe, tipframe):
 
     return chain
 
+
 def _damped_pinv(J: np.ndarray, gamma: float = 0.001) -> np.ndarray:
-    """Damped pseudo-inverse via SVD."""
+    """Damped pseudo-inverse of Jacobian J via SVD.
+
+    Singular values below gamma are regularised to avoid
+    numerical instability near kinematic singularities.
+
+    Arguments
+    ---------
+    J : np.ndarray
+        Jacobian matrix (m x n).
+    gamma : float
+        Damping threshold.  Values below gamma are scaled by
+        s / gamma**2 instead of inverted.
+
+    Returns
+    -------
+    np.ndarray
+        Damped pseudo-inverse (n x m).
+    """
     U, S, Vt = np.linalg.svd(J)
     S_plus = np.zeros((len(Vt), len(U.T)))
     for i in range(len(S)):
@@ -113,66 +172,166 @@ def _damped_pinv(J: np.ndarray, gamma: float = 0.001) -> np.ndarray:
     return Vt.T @ S_plus @ U.T
 
 
+# ── Data Classes ─────────────────────────────────────────────────────
+
+class JointType(enum.Enum):
+    """Enum for URDF joint types supported by the kinematic chain."""
+
+    FIXED = 0
+    REVOLUTE = 1
+    LINEAR = 2
+
+
 class IKinConfig:
-    """Base class for inverse kinematics configuration."""
+    """Base class for inverse-kinematics configuration."""
+
     pass
 
 
 @dataclass
 class NRIKinConfig(IKinConfig):
-    """Newton-Raphson iterative IK configuration."""
+    """Newton-Raphson iterative IK configuration.
+
+    Attributes
+    ----------
+    x_desired : np.ndarray
+        Target task-space vector for the IK solver.
+    q_guess : np.ndarray
+        Initial joint-angle seed.  Defaults to Q_READY.
+    max_iter : int
+        Maximum Newton-Raphson iterations before giving up.
+    tolerance : float
+        Convergence threshold on task-space error norm.
+    sim_dt : float
+        Step size for the NR joint-angle update.
+    gamma : float
+        Damping factor for the pseudo-inverse.
+    fkin_packager : callable
+        Function (q) -> (x, J) that returns the task-space
+        vector and corresponding Jacobian for the IK error loop.
+    """
+
     x_desired: np.ndarray
     q_guess: np.ndarray = field(default_factory=lambda: Q_READY.copy())
     max_iter: int = IK_MAX_ITERATIONS
     tolerance: float = IK_TOLERANCE
     sim_dt: float = IK_SIM_DT
     gamma: float = 0.001
-    fkin_packager: callable = None # Function that takes q and returns (x, J) for IK error and Jacobian
+    fkin_packager: callable = None
 
 
 @dataclass
 class VInvIKinConfig(IKinConfig):
-    """Velocity inverse kinematics configuration (real-time, per-timestep)."""
-    p_init: np.ndarray      # Interpolation start position
-    p_final: np.ndarray     # Interpolation end position
-    t: float                # Time elapsed in active movement phase
-    duration: float         # Total movement duration
-    q_curr: np.ndarray      # Current joint angles
-    dt: float               # Control timestep
-    lambda_: float          # Position error feedback gain
-    pos_error: np.ndarray   # Accumulated position error (modified in-place)
+    """Velocity-based IK configuration for real-time trajectory tracking.
+
+    Used per control-loop timestep to compute joint velocities that
+    track a position interpolation path.
+
+    Attributes
+    ----------
+    p_init : np.ndarray
+        Interpolation start position (3D).
+    p_final : np.ndarray
+        Interpolation end position (3D).
+    t : float
+        Time elapsed in the active movement phase.
+    duration : float
+        Total movement duration.
+    q_curr : np.ndarray
+        Current joint angles q (6D).
+    dt : float
+        Control loop timestep.
+    lambda_ : float
+        Position-error feedback gain.
+    pos_error : np.ndarray
+        Accumulated position error (modified in-place each call).
+    gamma : float
+        Damping factor for the pseudo-inverse.
+    """
+
+    p_init: np.ndarray
+    p_final: np.ndarray
+    t: float
+    duration: float
+    q_curr: np.ndarray
+    dt: float
+    lambda_: float
+    pos_error: np.ndarray
     gamma: float = 0.001
 
 
-class JointType(enum.Enum):
-    FIXED = 0
-    REVOLUTE = 1
-    LINEAR = 2
-
-
 class URDFStep:
-    """Single step in kinematic chain (fixed, revolute, or linear joint)."""
+    """Single step (joint) in a parsed kinematic chain.
+
+    Attributes
+    ----------
+    name : str
+        URDF joint name.
+    type : JointType
+        Joint type (FIXED, REVOLUTE, or LINEAR).
+    Tshift : np.ndarray
+        4x4 transform T from the previous frame to this joint's frame.
+    nlocal : np.ndarray or None
+        Joint axis in the local frame.  None for FIXED joints.
+    dof : int or None
+        Index into the active-DOF vector.  None for FIXED joints.
+    """
 
     def __init__(self, name, type, Tshift, nlocal):
-        self.name = name        # Joint name
-        self.type = type        # JointType enum
-        self.Tshift = Tshift    # Transform w.r.t. previous frame
-        self.nlocal = nlocal    # Joint axis in local frame
-        self.dof = None         # DOF index (None if FIXED)
+        """Initialize a URDFStep."""
+        self.name = name
+        self.type = type
+        self.Tshift = Tshift
+        self.nlocal = nlocal
+        self.dof = None
 
+
+# ── KinematicChain ───────────────────────────────────────────────────
 
 class KinematicChain:
-    """Kinematic chain from URDF for forward kinematics and Jacobian computation."""
+    """Kinematic chain parsed from URDF for FK, Jacobian, and IK.
+
+    Reads the URDF from /robot_description, extracts the joint chain
+    between a base and tip frame, and provides forward-kinematics and
+    inverse-kinematics methods.  Caches intermediate joint positions
+    and transforms after each FK call for reuse.
+
+    Attributes
+    ----------
+    node : Node
+        ROS node used for URDF subscription and logging.
+    chain : list[URDFStep]
+        Ordered list of joint steps from base to tip.
+    steps : int
+        Total number of steps (including fixed joints).
+    dofs : int
+        Number of active (non-fixed) degrees of freedom.
+    joint_positions : dict[str, np.ndarray]
+        Cached world positions of each active joint (set by fkin).
+    joint_transforms : dict[str, np.ndarray]
+        Cached 4x4 world transforms of each active joint.
+    tip_pos : np.ndarray
+        Cached 3D tip position from the last fkin call.
+    tip_rot : np.ndarray
+        Cached 3x3 tip rotation from the last fkin call.
+    """
+
+    # ── Lifecycle ────────────────────────────────────────────────────
 
     def __init__(self, node, baseframe, tipframe, expectedjointnames):
-        """
-        Initialize chain from URDF.
+        """Initialize the chain from a URDF on /robot_description.
 
-        Args:
-            node: ROS node for communication
-            baseframe: Base frame name
-            tipframe: Tip frame name
-            expectedjointnames: List of expected active joint names
+        Arguments
+        ---------
+        node : Node
+            ROS node for topic subscription and logging.
+        baseframe : str
+            URDF link name for the chain base.
+        tipframe : str
+            URDF link name for the chain tip.
+        expectedjointnames : list[str]
+            Expected active joint names.  Raises if the parsed chain
+            does not match.
         """
         self.node = node
 
@@ -180,7 +339,6 @@ class KinematicChain:
         self.chain = _parse_urdf(node, html, baseframe, tipframe)
         self.steps = len(self.chain)
 
-        # Assign DOF indices
         dof = 0
         for step in self.chain:
             if step.type == JointType.FIXED:
@@ -195,23 +353,35 @@ class KinematicChain:
             dof_str = "      " if step.dof is None else "DOF #%d" % step.dof
             _info(node, "Step #%d %-8s %s '%s'" % (i, step.type.name, dof_str, step.name))
 
-        # Verify joint names match
         jointnames = [s.name for s in self.chain if s.type != JointType.FIXED]
         if jointnames != list(expectedjointnames):
             _error(node, "Chain does not match expected names: " + str(expectedjointnames))
 
+    # ── Public API ───────────────────────────────────────────────────
+
     def fkin(self, q):
-        """
-        Compute forward kinematics.
+        """Compute forward kinematics for joint configuration q.
 
-        Caches intermediate results in self.joint_positions, self.joint_transforms,
-        self.tip_pos, and self.tip_rot for reuse by fkin_all() and other accessors.
+        Walks up the chain, accumulating the 4x4 transform T for each
+        joint, and builds the 3xN linear (Jv) and angular (Jw) Jacobians.
+        Caches joint_positions, joint_transforms, tip_pos,
+        and tip_rot for later retrieval.
 
-        Args:
-            q: Joint angles/positions array
+        Arguments
+        ---------
+        q : np.ndarray
+            Joint angles/positions array (length == self.dofs).
 
-        Returns:
-            (ptip, Rtip, Jv, Jw): Tip position, rotation, linear and angular Jacobians
+        Returns
+        -------
+        ptip : np.ndarray
+            3D tip position in world frame.
+        Rtip : np.ndarray
+            3x3 tip rotation matrix R in world frame.
+        Jv : np.ndarray
+            3xN linear velocity Jacobian.
+        Jw : np.ndarray
+            3xN angular velocity Jacobian.
         """
         if len(q) != self.dofs:
             _error(self.node, "Given %d joint angles, expected %d" % (len(q), self.dofs))
@@ -225,7 +395,6 @@ class KinematicChain:
 
         T = Teye()
 
-        # Walk up the chain
         for step in self.chain:
             if step.type is JointType.REVOLUTE:
                 T = T @ step.Tshift @ T_from_Rp(Rotn(step.nlocal, q[step.dof]), pzero())
@@ -244,13 +413,11 @@ class KinematicChain:
         ptip = p_from_T(T)
         Rtip = R_from_T(T)
 
-        # Cache results
         self.joint_positions = joint_positions
         self.joint_transforms = joint_transforms
         self.tip_pos = ptip
         self.tip_rot = Rtip
 
-        # Build Jacobians
         Jv = np.zeros((3, self.dofs))
         Jw = np.zeros((3, self.dofs))
         for i in range(self.dofs):
@@ -264,35 +431,70 @@ class KinematicChain:
         return (ptip, Rtip, Jv, Jw)
 
     def fkin_all(self, q, recompute=False):
-        """
-        Returns intermediate joint positions as a dict.
+        """Return cached joint positions, optionally recomputing FK.
 
-        By default, returns cached joint_positions from the last fkin() call.
-        Set recompute=True to recompute from scratch (calls fkin(q) internally).
+        Arguments
+        ---------
+        q : np.ndarray
+            Joint angles (ignored when *recompute* is False).
+        recompute : bool
+            If True, call fkin(q) before returning positions.
 
-        Args:
-            q: Joint angles/positions array (ignored if recompute=False)
-            recompute: If True, recompute FK before returning positions
-
-        Returns:
-            dict mapping joint name -> 3D world position (for each active DOF)
+        Returns
+        -------
+        dict[str, np.ndarray]
+            Mapping of joint name to 3D world position.
         """
         if recompute:
             self.fkin(q)
         return self.joint_positions
 
     def ikin(self, config: IKinConfig) -> tuple[np.ndarray, np.ndarray]:
-        """Inverse kinematics dispatcher. Returns (q, qd)."""
+        """Dispatch to the appropriate IK solver based on config type.
+
+        Arguments
+        ---------
+        config : IKinConfig
+            Either NRIKinConfig (iterative) or VInvIKinConfig
+            (velocity-based).
+
+        Returns
+        -------
+        q : np.ndarray
+            Solved joint angles.
+        qd : np.ndarray
+            Joint velocities (zero for NR, computed for velocity IK).
+        """
         if isinstance(config, NRIKinConfig):
             if not config.fkin_packager:
-                config.fkin_packager = lambda q: (self.fkin(q)[0], self.fkin(q)[2]) # Default to using position and linear Jacobian
+                config.fkin_packager = lambda q: (self.fkin(q)[0], self.fkin(q)[2])
             return self._nr_ikin(config)
         elif isinstance(config, VInvIKinConfig):
             return self._velocity_ikin(config)
         raise ValueError(f"Unknown IKinConfig type: {type(config)}")
 
+    # ── Private Helpers ──────────────────────────────────────────────
+
     def _nr_ikin(self, config: NRIKinConfig) -> tuple[np.ndarray, np.ndarray]:
-        """Newton-Raphson iterative IK solver."""
+        """Newton-Raphson iterative IK solver.
+
+        Iteratively updates joint angles q by stepping along the
+        damped pseudo-inverse of the Jacobian until the task-space
+        error drops below config.tolerance or the iteration
+        limit is reached.
+
+        Arguments
+        ---------
+        config : NRIKinConfig
+            Solver configuration including target, seed, and limits.
+
+        Returns
+        -------
+        q : np.ndarray
+            Joint angles at convergence (or best effort).
+        qd : np.ndarray
+            Zero velocities.
+        """
         q = config.q_guess.copy()
         p, J = config.fkin_packager(q)
         e = config.x_desired - p
@@ -309,7 +511,24 @@ class KinematicChain:
         return q, np.zeros_like(q)
 
     def _velocity_ikin(self, config: VInvIKinConfig) -> tuple[np.ndarray, np.ndarray]:
-        """Velocity-based IK for real-time trajectory tracking."""
+        """Velocity-based IK for real-time trajectory tracking.
+
+        Computes joint velocities qd (joint velocity) that track a
+        quintic-spline position path, with proportional feedback on
+        the accumulated position error.
+
+        Arguments
+        ---------
+        config : VInvIKinConfig
+            Velocity IK configuration with path endpoints and gains.
+
+        Returns
+        -------
+        q : np.ndarray
+            Updated joint angles.
+        qd : np.ndarray
+            Joint velocities.
+        """
         (_, _, Jv, _) = self.fkin(config.q_curr)
         p, v, _ = goto5(config.t, config.duration, config.p_init, config.p_final)
         Jpinv = _damped_pinv(Jv, config.gamma)
@@ -319,22 +538,49 @@ class KinematicChain:
         return q, qd
 
 
+# ── MultipleKinematicChains ──────────────────────────────────────────
+
 class MultipleKinematicChains:
-    """Compose multiple kinematic chains for complex robots."""
+    """Compose multiple kinematic chains for robots with branching topology.
+
+    Combines several KinematicChain objects (each potentially running
+    in forward or reverse direction) into a single FK call that returns
+    composed position, rotation, and full-width Jacobians.
+
+    Attributes
+    ----------
+    chains : list[KinematicChain]
+        Component chains.
+    directions : list[int]
+        +1 (forward) or -1 (reverse) for each chain.
+    jointnames : list[str]
+        Full list of joint names across all chains.
+    n_joints : int
+        Total number of joints.
+    index_maps : list[list[int]]
+        Per-chain mapping of chain-local DOF indices to full-robot
+        joint indices.
+    """
+
+    # ── Lifecycle ────────────────────────────────────────────────────
 
     def __init__(self, elements, directions, jointnames):
-        """
-        Args:
-            elements: List of KinematicChain objects
-            directions: List of 1 (forward) or -1 (backward) for each chain
-            jointnames: Full list of joint names for the robot
+        """Initialize from component chains.
+
+        Arguments
+        ---------
+        elements : list[KinematicChain]
+            Component kinematic chains.
+        directions : list[int]
+            +1 (forward) or -1 (reverse) for each chain.
+        jointnames : list[str]
+            Full list of joint names for the composed robot.
         """
         self.chains = elements
         self.directions = directions
         self.jointnames = jointnames
         self.n_joints = len(jointnames)
 
-        # Pre-compute index mapping
         self.index_maps = []
         for chain in self.chains:
             chain_indices = []
@@ -347,12 +593,26 @@ class MultipleKinematicChains:
                         print(f"Error: Joint '{step.name}' not found in jointnames list.")
             self.index_maps.append(chain_indices)
 
-    def fkin(self, q):
-        """
-        Compute forward kinematics for composed chain.
+    # ── Public API ───────────────────────────────────────────────────
 
-        Returns:
-            (p, R, Jv, Jw): Position, rotation, linear and angular Jacobians
+    def fkin(self, q):
+        """Compute composed forward kinematics across all sub-chains.
+
+        Arguments
+        ---------
+        q : np.ndarray
+            Full joint-angle vector for the composed robot.
+
+        Returns
+        -------
+        p : np.ndarray
+            3D tip position.
+        R : np.ndarray
+            3x3 tip rotation matrix.
+        Jv : np.ndarray
+            3xN linear velocity Jacobian (full width).
+        Jw : np.ndarray
+            3xN angular velocity Jacobian (full width).
         """
         p_curr = pzero()
         R_curr = Reye()
@@ -363,14 +623,12 @@ class MultipleKinematicChains:
             q_sub = np.array([q[k] for k in indices])
             (p_seg, R_seg, Jv_seg_local, Jw_seg_local) = chain.fkin(q_sub)
 
-            # Expand Jacobians to full size
             Jv_seg = np.zeros((3, self.n_joints))
             Jw_seg = np.zeros((3, self.n_joints))
             if len(indices) > 0:
                 Jv_seg[:, indices] = Jv_seg_local
                 Jw_seg[:, indices] = Jw_seg_local
 
-            # Handle reverse direction
             if direction == -1:
                 p_seg_inv = -R_seg.T @ p_seg
                 R_seg_inv = R_seg.T
@@ -383,7 +641,6 @@ class MultipleKinematicChains:
                 Jv_seg = Jv_seg_inv
                 Jw_seg = Jw_seg_inv
 
-            # Compose with previous
             p_next = p_curr + R_curr @ p_seg
             R_next = R_curr @ R_seg
             Jw_next = Jw_curr + R_curr @ Jw_seg

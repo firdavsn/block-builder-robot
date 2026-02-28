@@ -1,3 +1,11 @@
+"""Grip quality analysis using depth estimation.
+
+Analyses depth maps produced by Depth Anything V2 to determine whether
+the gripper has successfully grasped a block.  Evaluates roll (diagonal
+grip) via column-wise depth standard deviation and height (low/high
+grip) by comparing block depth against finger depth.
+"""
+
 import numpy as np
 from enum import IntEnum
 from dataclasses import dataclass, field
@@ -11,7 +19,28 @@ from legobuilder.config import (
 )
 
 
+# ── Data Types ────────────────────────────────────────────────────────
+
+
 class GripQuality(IntEnum):
+    """Discrete grip quality classifications.
+
+    Attributes
+    ----------
+    GOOD : int
+        Block is level and centred between fingers.
+    DIAGONAL : int
+        Block is tilted (roll error) -- many high-std columns.
+    PARTIAL : int
+        Block partially gripped -- some high-std columns.
+    LOW : int
+        Block sits below finger plane.
+    HIGH : int
+        Block sits above finger plane (detected via 180-degree check).
+    NO_FRAME : int
+        No depth frame available for analysis.
+    """
+
     GOOD = 0
     DIAGONAL = 1
     PARTIAL = 2
@@ -22,41 +51,106 @@ class GripQuality(IntEnum):
 
 @dataclass
 class GripAnalysisResult:
+    """Result of a single grip quality analysis.
+
+    Attributes
+    ----------
+    quality : GripQuality
+        Overall classification.
+    diagonal_score : float
+        Mean column standard deviation (roll indicator).
+    height_score : float
+        block_mean - finger_mean depth difference.
+    column_stds : list[float]
+        Per-column depth standard deviations.
+    n_high_columns : int
+        Count of columns exceeding the std threshold.
+    """
+
     quality: GripQuality
-    diagonal_score: float = 0.0   # mean of column stds (roll summary)
-    height_score: float = 0.0     # block_mean - finger_mean
+    diagonal_score: float = 0.0
+    height_score: float = 0.0
     column_stds: List[float] = field(default_factory=list)
     n_high_columns: int = 0
 
 
+# ── Analyzer ──────────────────────────────────────────────────────────
+
+
 class GripAnalyzer:
+    """Depth-based grip quality analyser.
+
+    Uses three trapezoid regions (top finger, block, bottom finger)
+    defined in normalised image coordinates.  The left portion of the
+    image (background) is cropped before analysis.  Roll is evaluated
+    via column-wise depth variance; height via block-vs-finger mean
+    depth comparison.
+
+    Attributes
+    ----------
+    _block_trap : list[tuple[float, float]]
+        Crop-adjusted block trapezoid vertices (normalised).
+    _top_finger_trap : list[tuple[float, float]]
+        Crop-adjusted top finger trapezoid vertices.
+    _bot_finger_trap : list[tuple[float, float]]
+        Crop-adjusted bottom finger trapezoid vertices.
+    """
 
     def __init__(self):
-        # Pre-compute crop-adjusted trapezoid coordinates (normalized 0-1)
+        """Initialise trapezoid regions adjusted for image crop."""
         self._block_trap = self._adjust_for_crop(GRIP_BLOCK_TRAP)
-        self._top_finger_trap = self._adjust_for_crop(GRIP_TOP_FINGER_TRAP)
-        self._bot_finger_trap = self._adjust_for_crop(GRIP_BOTTOM_FINGER_TRAP)
+        self._top_finger_trap = self._adjust_for_crop(
+            GRIP_TOP_FINGER_TRAP)
+        self._bot_finger_trap = self._adjust_for_crop(
+            GRIP_BOTTOM_FINGER_TRAP)
 
     @staticmethod
     def _adjust_for_crop(trap):
-        """Remap normalized x-coords from original image space to cropped space."""
+        """Remap normalised x-coords to cropped image space.
+
+        Arguments
+        ---------
+        trap : list[tuple[float, float]]
+            Trapezoid vertices in original normalised coordinates.
+
+        Returns
+        -------
+        list[tuple[float, float]]
+            Vertices remapped to the cropped coordinate space.
+        """
         crop = GRIP_IMAGE_CROP_X
         scale = 1.0 - crop
         return [((x - crop) / scale, y) for x, y in trap]
 
     @staticmethod
     def _polygon_mask(h, w, vertices):
-        """Boolean mask for a convex polygon. Vertices as normalized (x,y) tuples."""
-        # Convert normalized to pixel coords
+        """Create a boolean mask for a convex polygon.
+
+        Uses the cross-product winding test (handles CW and CCW).
+
+        Arguments
+        ---------
+        h : int
+            Image height in pixels.
+        w : int
+            Image width in pixels.
+        vertices : list[tuple[float, float]]
+            Polygon vertices as normalised (x, y) tuples.
+
+        Returns
+        -------
+        np.ndarray
+            Boolean mask of shape (h, w).
+        """
         pts = [(x * w, y * h) for x, y in vertices]
         Y, X = np.mgrid[:h, :w]
         n = len(pts)
-        # Cross-product test: inside if all same sign (handles CW or CCW)
         crosses = []
         for i in range(n):
             x1, y1 = pts[i]
             x2, y2 = pts[(i + 1) % n]
-            crosses.append((x2 - x1) * (Y - y1) - (y2 - y1) * (X - x1))
+            crosses.append(
+                (x2 - x1) * (Y - y1) - (y2 - y1) * (X - x1))
         all_pos = np.ones((h, w), dtype=bool)
         all_neg = np.ones((h, w), dtype=bool)
         for c in crosses:
@@ -65,7 +159,22 @@ class GripAnalyzer:
         return all_pos | all_neg
 
     def _interpolate_trap_y(self, trap, x_frac):
-        """Get y bounds at a given x within a trapezoid (TL, TR, BR, BL order)."""
+        """Interpolate top/bottom Y bounds at a given X in a trapezoid.
+
+        Trapezoid vertex order is (TL, TR, BR, BL).
+
+        Arguments
+        ---------
+        trap : list[tuple[float, float]]
+            Four vertices in (TL, TR, BR, BL) order.
+        x_frac : float
+            Normalised X position to sample.
+
+        Returns
+        -------
+        tuple[float, float]
+            (y_top, y_bot) normalised Y bounds.
+        """
         tl, tr, br, bl = trap
         # Top edge: TL -> TR
         dx_top = tr[0] - tl[0]
@@ -80,20 +189,33 @@ class GripAnalyzer:
         return float(y_top), float(y_bot)
 
     def analyze(self, depth_map: np.ndarray) -> GripAnalysisResult:
-        """
-        Analyze a depth map to determine grip quality.
+        """Analyse a depth map to determine grip quality.
 
-        Args:
-            depth_map: 2D uint8 array (H, W) from Depth Anything.
-                       Higher value = closer to camera.
-                       Expected to be already cropped (left portion removed).
+        Runs two sequential checks:
+
+        1. **Roll check** -- samples vertical columns within the block
+           trapezoid and flags high depth variance as diagonal grip.
+        2. **Height check** -- compares mean block depth against mean
+           finger depth to detect low grips.
+
+        Arguments
+        ---------
+        depth_map : np.ndarray
+            2-D uint8 array (H, W) from Depth Anything.  Higher
+            values are closer to camera.  Expected to be already
+            cropped (left background portion removed).
+
+        Returns
+        -------
+        GripAnalysisResult
+            Classification and supporting metrics.
         """
         h, w = depth_map.shape[:2]
 
-        # ── 1. Roll check: 5 columns within block trapezoid ──
+        # ── 1. Roll check via column depth variance ──────────
         block_xs = [x for x, y in self._block_trap]
         x_min, x_max = min(block_xs), max(block_xs)
-        # Extend sampling left of the trapezoid for better coverage
+        # Sample extends left of trapezoid for better coverage
         x_span = x_max - x_min
         col_positions = np.linspace(x_min - x_span * 0.5, x_max, 10)
 
@@ -130,7 +252,7 @@ class GripAnalyzer:
                 n_high_columns=n_high,
             )
 
-        # ── 2. Height check: block depth vs finger depth (runtime) ──
+        # ── 2. Height check: block vs finger depth ──────────
         block_mask = self._polygon_mask(h, w, self._block_trap)
         top_mask = self._polygon_mask(h, w, self._top_finger_trap)
         bot_mask = self._polygon_mask(h, w, self._bot_finger_trap)
@@ -155,9 +277,9 @@ class GripAnalyzer:
                 n_high_columns=n_high,
             )
 
-        # HIGH is detected by checking LOW at 180° wrist roll, not here.
+        # HIGH is detected by checking LOW at 180 deg wrist roll, not here.
 
-        # ── 3. All checks passed ──
+        # ── 3. All checks passed ──────────────────────────────
         return GripAnalysisResult(
             quality=GripQuality.GOOD,
             diagonal_score=diagonal_score,
