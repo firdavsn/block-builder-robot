@@ -16,8 +16,6 @@ __pycache__/
 build/
 install/
 log/
-.vscode/
-misc/
 
 build_isolated/
 devel_isolated/
@@ -83,3 +81,13 @@ CATKIN_IGNORE
 
 # Thumbnails
 ._*
+
+
+.vscode/
+data/rosbags/
+.claude/
+.planning/
+depth-anything-3/*
+uv.lock
+data/runtime_grip_depths/grip_check_*
+unused_*

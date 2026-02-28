@@ -81,7 +81,7 @@ class Trajectory:
         self.trajectory_states = deque([])
         self.q0 = q_curr
         self.qd0 = np.zeros_like(q_curr)
-        self.logger.info("Cleared all trajectory states. Holding current position.")
+        self.logger.debug("Cleared all trajectory states. Holding current position.")
 
     def add_states(
         self, 
@@ -97,7 +97,7 @@ class Trajectory:
             popped_state = self.trajectory_states.popleft()
             self.q0 = popped_state.final_state.q if popped_state.final_state.q is not None else self.q0
             self.qd0 = popped_state.final_state.qd if popped_state.final_state.qd is not None else np.zeros_like(self.q0)
-            self.logger.info("Completed a trajectory state.")
+            self.logger.debug("Completed a trajectory state.")
 
     def check_grip_failure(self, actual_q: np.ndarray) -> bool:
         """Check if gripper should be holding an object but is fully closed (no object).

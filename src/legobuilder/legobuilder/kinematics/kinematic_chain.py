@@ -204,6 +204,9 @@ class KinematicChain:
         """
         Compute forward kinematics.
 
+        Caches intermediate results in self.joint_positions, self.joint_transforms,
+        self.tip_pos, and self.tip_rot for reuse by fkin_all() and other accessors.
+
         Args:
             q: Joint angles/positions array
 
@@ -216,6 +219,9 @@ class KinematicChain:
         type_list = []
         p_list = []
         n_list = []
+
+        joint_positions = {}
+        joint_transforms = {}
 
         T = Teye()
 
@@ -232,9 +238,17 @@ class KinematicChain:
                 type_list.append(step.type)
                 p_list.append(p_from_T(T))
                 n_list.append(R_from_T(T) @ step.nlocal)
+                joint_positions[step.name] = p_from_T(T)
+                joint_transforms[step.name] = T.copy()
 
         ptip = p_from_T(T)
         Rtip = R_from_T(T)
+
+        # Cache results
+        self.joint_positions = joint_positions
+        self.joint_transforms = joint_transforms
+        self.tip_pos = ptip
+        self.tip_rot = Rtip
 
         # Build Jacobians
         Jv = np.zeros((3, self.dofs))
@@ -249,34 +263,23 @@ class KinematicChain:
 
         return (ptip, Rtip, Jv, Jw)
 
-    def fkin_all(self, q):
+    def fkin_all(self, q, recompute=False):
         """
-        Like fkin(), but also returns intermediate joint positions.
+        Returns intermediate joint positions as a dict.
+
+        By default, returns cached joint_positions from the last fkin() call.
+        Set recompute=True to recompute from scratch (calls fkin(q) internally).
 
         Args:
-            q: Joint angles/positions array
+            q: Joint angles/positions array (ignored if recompute=False)
+            recompute: If True, recompute FK before returning positions
 
         Returns:
             dict mapping joint name -> 3D world position (for each active DOF)
         """
-        if len(q) != self.dofs:
-            _error(self.node, "Given %d joint angles, expected %d" % (len(q), self.dofs))
-
-        joint_positions = {}
-        T = Teye()
-
-        for step in self.chain:
-            if step.type is JointType.REVOLUTE:
-                T = T @ step.Tshift @ T_from_Rp(Rotn(step.nlocal, q[step.dof]), pzero())
-            elif step.type is JointType.LINEAR:
-                T = T @ step.Tshift @ T_from_Rp(Reye(), step.nlocal * q[step.dof])
-            else:
-                T = T @ step.Tshift
-
-            if step.type != JointType.FIXED:
-                joint_positions[step.name] = p_from_T(T)
-
-        return joint_positions
+        if recompute:
+            self.fkin(q)
+        return self.joint_positions
 
     def ikin(self, config: IKinConfig) -> tuple[np.ndarray, np.ndarray]:
         """Inverse kinematics dispatcher. Returns (q, qd)."""

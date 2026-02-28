@@ -6,7 +6,7 @@ int32 frame_idx
 # Shape type constants
 int32 CIRCLE=0
 int32 RECTANGLE=1
-int32 BLOCK=2
+int32 SQUARE=2
 int32 shape_type
 
 # Common fields - world coordinates
@@ -21,6 +21,11 @@ int32 length_px
 int32 width_px
 float32 angle  # radians
 geometry_msgs/Quaternion quaternion
+
+# Rectangle corner world coordinates (valid if shape_type == RECTANGLE)
+# 4 corners, ordered from cv2.boxPoints
+float32[] corner_world_xs
+float32[] corner_world_ys
 
 # Color constants
 int32 ORANGE = 0

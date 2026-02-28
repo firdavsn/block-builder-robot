@@ -1,0 +1,16 @@
+{
+  "quality": "PARTIAL",
+  "quality_int": 2,
+  "diagonal_score": 8.172278575005432,
+  "height_score": 0.0,
+  "column_stds": [
+    11.254008080564244,
+    9.742775281973623,
+    8.36895654478047,
+    6.3463278716039,
+    5.149325096104914
+  ],
+  "n_high_columns": 2,
+  "request_id": "test1",
+  "timestamp": "20260224_101011"
+}

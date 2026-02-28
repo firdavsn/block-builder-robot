@@ -3,6 +3,7 @@ Processing module for brain node.
 Handles buffering, clustering, and detection of objects.
 """
 
+import cv2
 import numpy as np
 from collections import defaultdict
 from sklearn.cluster import DBSCAN
@@ -10,6 +11,7 @@ from sklearn.cluster import DBSCAN
 from legobuilder.schemas import ObjectType, Object
 
 from legobuilder.config import (
+    BLOCK_DIMS,
     BUFFER_DURATION,
     CLUSTERING_SETTINGS,
     STABILITY_THRESHOLDS,
@@ -17,6 +19,16 @@ from legobuilder.config import (
     ABSENCE_DURATION_TOLERANCE,
     SMOOTHING_WINDOW_DURATION,
 )
+
+# Colors for detection visualization (RGB)
+_OBJ_COLORS = {
+    ObjectType.YELLOW_BLOCK: (255, 255, 0),
+    ObjectType.BLUE_BLOCK:   (0, 0, 255),
+    ObjectType.GREEN_BLOCK:  (0, 255, 0),
+    ObjectType.RED_BLOCK:    (255, 0, 0),
+    ObjectType.DISK:         (255, 165, 0),
+    ObjectType.STRIP:        (128, 128, 128),
+}
 
 
 class ObjectProcessor:
@@ -93,6 +105,152 @@ class ObjectProcessor:
         for i, obj in enumerate(self.object_buffer.get(obj_type, [])):
             obj.obj_label = labels[i]
 
+    def _intersect_corners(self, objects: list['Object']):
+        """
+        Intersect rectangle corners from multiple observations to get a tighter bound.
+
+        Args:
+            objects: List of Objects from a cluster (all with corner_xys)
+
+        Returns:
+            (center_xyz, quaternion, corner_xys) tuple, or None on failure
+        """
+        # Collect corner_xys from all objects that have them
+        polys = []
+        for obj in objects:
+            if obj.corner_xys is not None and len(obj.corner_xys) >= 3:
+                poly = np.asarray(obj.corner_xys, dtype=np.float32)
+                # Ensure convex ordering for intersectConvexConvex
+                hull = cv2.convexHull(poly)
+                polys.append(hull.reshape(-1, 2))
+
+        if len(polys) < 2:
+            return None
+
+        # Iteratively intersect all polygons
+        intersection = polys[0].reshape(-1, 1, 2)
+        for poly in polys[1:]:
+            ret, result = cv2.intersectConvexConvex(
+                intersection,
+                poly.reshape(-1, 1, 2)
+            )
+            if ret < 1e-10 or result is None or len(result) < 3:
+                return None
+            intersection = result
+
+        # intersection shape is (N, 1, 2) — reshape to (N, 2)
+        pts = intersection.reshape(-1, 2).astype(np.float32)
+
+        # Get minAreaRect from the intersection polygon
+        rect = cv2.minAreaRect(pts)
+        (cx, cy), (w, h), _ = rect
+        corners = cv2.boxPoints(rect)
+
+        # Replicate angle/quaternion logic from detection.py:179-208
+        corner_xys = [(float(c[0]), float(c[1])) for c in corners]
+
+        # Find corner with lowest y
+        bottom_corner_index = int(np.argmin([c[1] for c in corner_xys]))
+        bottom_corner = corner_xys[bottom_corner_index]
+
+        # Find distances to other corners
+        dists = []
+        for i, c in enumerate(corner_xys):
+            if i != bottom_corner_index:
+                dist = np.sqrt((c[0] - bottom_corner[0])**2 + (c[1] - bottom_corner[1])**2)
+                dists.append(dist)
+            else:
+                dists.append(0.0)
+
+        # Get index of long edge corner (2nd largest distance)
+        long_edge_index = int(np.argsort(dists)[2])
+
+        # Angle between bottom corner and long edge partner
+        delta_x = corner_xys[long_edge_index][0] - bottom_corner[0]
+        delta_y = corner_xys[long_edge_index][1] - bottom_corner[1]
+        angle = np.arctan2(delta_y, delta_x)
+        if angle > np.pi / 2:
+            angle -= np.pi
+
+        # Quaternion from half-angle (rotation about z-axis)
+        half_angle = angle / 2.0
+        quaternion = (0.0, 0.0, float(np.sin(half_angle)), float(np.cos(half_angle)))
+
+        center_xyz = (float(cx), float(cy), 0.0)
+        return center_xyz, quaternion, corner_xys
+
+    def render_detections(self, detected_objects: list[Object]) -> np.ndarray:
+        """
+        Render a top-down bird's-eye view of detected objects.
+
+        Returns:
+            480x640 RGB numpy array
+        """
+        IMG_H, IMG_W = 1080, 1920
+        # Match camera FOV from ArUco calibration (mapping.py)
+        WORLD_X_MIN, WORLD_X_MAX = 0.18, 1.48
+        WORLD_Y_MIN, WORLD_Y_MAX = 0.04, 0.68
+
+        def w2p(wx, wy):
+            px = int((wx - WORLD_X_MIN) / (WORLD_X_MAX - WORLD_X_MIN) * IMG_W)
+            py = int((1.0 - (wy - WORLD_Y_MIN) / (WORLD_Y_MAX - WORLD_Y_MIN)) * IMG_H)
+            return (px, py)
+
+        canvas = np.zeros((IMG_H, IMG_W, 3), dtype=np.uint8)
+        
+        cv2.putText(canvas, f'BRAIN/DETECTIONS ({IMG_W}x{IMG_H})', (10, 60),
+                    cv2.FONT_HERSHEY_SIMPLEX, 2, (255, 255, 255), 4, cv2.LINE_AA)
+
+        for obj in detected_objects:
+            color = _OBJ_COLORS.get(obj.obj_type, (255, 255, 255))
+
+            if obj.corner_xys is not None and len(obj.corner_xys) >= 3:
+                # Draw filled polygon from world-coord corners
+                pts = np.array(
+                    [w2p(c[0], c[1]) for c in obj.corner_xys],
+                    dtype=np.int32
+                )
+                cv2.fillPoly(canvas, [pts], color)
+            else:
+                # Fallback: draw rotated square from center + angle
+                cx, cy = obj.center_xyz[0], obj.center_xyz[1]
+                half = BLOCK_DIMS['thickness'] / 2.0
+
+                # Extract yaw from angle
+                yaw = obj.angle
+
+                # 4 corners of a square rotated by yaw
+                cos_a, sin_a = np.cos(yaw), np.sin(yaw)
+                offsets = [(-half, -half), (half, -half), (half, half), (-half, half)]
+                corners = []
+                for dx, dy in offsets:
+                    wx = cx + cos_a * dx - sin_a * dy
+                    wy = cy + sin_a * dx + cos_a * dy
+                    corners.append(w2p(wx, wy))
+                pts = np.array(corners, dtype=np.int32)
+                cv2.fillPoly(canvas, [pts], color)
+
+            # Center dot
+            cp = w2p(obj.center_xyz[0], obj.center_xyz[1])
+            cv2.circle(canvas, cp, 3, (255, 255, 255), -1)
+
+            # Label
+            label = obj.obj_type.name.replace('_BLOCK', '')
+            # cv2.putText(canvas, label, (cp[0] + 5, cp[1] - 5),
+            #             cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 1)
+            cv2.putText(
+                canvas, 
+                f"({obj.center_xyz[0]:.2f}, {obj.center_xyz[1]:.2f}), {np.degrees(obj.angle):.1f} deg", 
+                (cp[0] - 60, cp[1] - 20),      # Location
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1.2,                     # fontScale
+                (255, 0, 0), 
+                3,                       # thickness
+                cv2.LINE_AA
+            )
+
+        return canvas
+
     def detect(self) -> list[Object]:
         """
         Detect stable objects from the buffer.
@@ -118,7 +276,7 @@ class ObjectProcessor:
 
                 # 2. Compute Smoothed "Moving Averages" for every point
                 smoothed_pos = []
-                smoothed_quat = []
+                smoothed_angle = []
 
                 for i, current_obj in enumerate(l_objs):
                     # Find all objects within the time window [t_current - window, t_current]
@@ -131,25 +289,28 @@ class ObjectProcessor:
                     avg_xyz = np.mean([o.center_xyz for o in window_objs], axis=0)
                     smoothed_pos.append(avg_xyz)
 
-                    # --- Average Quaternion ---
-                    if current_obj.quaternion is not None:
-                        valid_quats = [o.quaternion for o in window_objs if o.quaternion is not None]
-                        if valid_quats:
-                            sum_q = np.sum(valid_quats, axis=0)
-                            norm = np.linalg.norm(sum_q)
-                            if norm > 0:
-                                avg_q = sum_q / norm
-                                smoothed_quat.append(avg_q)
-                            else:
-                                smoothed_quat.append(current_obj.quaternion)
-                        else:
-                            smoothed_quat.append(None)
-                    else:
-                        smoothed_quat.append(None)
+                    # --- Average Angle ---
+                    def average_square_angles_rad(angles_rad: np.ndarray, threshold=0.5):
+                        angles = np.asarray(angles_rad, dtype=float)
+                        x = np.mean(np.cos(angles * 4))
+                        y = np.mean(np.sin(angles * 4))
+                        # Reject unreliable calculations where data is too noisy
+                        # r = np.hypot(x, y)
+                        # if r < threshold:
+                        #     return np.nan
+                        mean_mapped_angle = np.arctan2(y, x)
+                        mean_angle = mean_mapped_angle / 4.0
+                        return mean_angle % (np.pi / 2.0)
+                        
+                    valid_angles = [o.angle for o in window_objs if o.angle is not None]
+                    # sum_angle = np.sum(valid_angles)
+                    # avg_angle = sum_angle / len(valid_angles)
+                    avg_angle = average_square_angles_rad(valid_angles)
+                    smoothed_angle.append(avg_angle)
 
                 # 3. Calculate Displacement between Consecutive Smoothed Points
                 pos_displacement = 0.0
-                quaternion_displacement = 0.0
+                angle_displacement = 0.0
 
                 for i in range(1, len(l_objs)):
                     # Position Distance
@@ -157,10 +318,10 @@ class ObjectProcessor:
                         smoothed_pos[i] - smoothed_pos[i-1]
                     )
 
-                    # Quaternion Distance
-                    if smoothed_quat[i] is not None and smoothed_quat[i-1] is not None:
-                        quaternion_displacement += np.linalg.norm(
-                            smoothed_quat[i] - smoothed_quat[i-1]
+                    # Angle Distance
+                    if smoothed_angle[i] is not None and smoothed_angle[i-1] is not None:
+                        angle_displacement += np.linalg.norm(
+                            smoothed_angle[i] - smoothed_angle[i-1]
                         )
 
                 # 4. Check Presence / Time Gaps
@@ -180,16 +341,26 @@ class ObjectProcessor:
 
                 # 5. Final Threshold Check
                 pos_disp_check = pos_displacement < self.stability_thresholds[obj_type]['position']
-                q_disp_check = quaternion_displacement < self.stability_thresholds[obj_type]['quaternion']
+                angle_disp_check = angle_displacement < self.stability_thresholds[obj_type]['angle']
 
-                if pos_disp_check and q_disp_check and is_present:
-                    # Create a new Object instance for the detected object with averaged position and quaternion
+                if pos_disp_check and angle_disp_check and is_present:
+                    # Try contour intersection for tighter bounds
+                    # intersect_result = self._intersect_corners(l_objs)
+                    intersect_result = None # NOTE: intersect method seems to be worse though high-level idea probably has merit
+                    if intersect_result is not None:
+                        center_xyz, angle, corner_xys = intersect_result
+                    else:
+                        center_xyz = tuple(smoothed_pos[-1])
+                        angle = smoothed_angle[-1]
+                        corner_xys = None
+                    
                     detected_obj = Object(
                         t=l_objs[-1].t,
                         frame_idx=l_objs[-1].frame_idx,
                         obj_type=obj_type,
-                        center_xyz=tuple(smoothed_pos[-1]),
-                        quaternion=l_objs[-1].quaternion
+                        center_xyz=center_xyz,
+                        angle=angle,
+                        corner_xys=corner_xys,
                     )
 
                     type_candidates.append({

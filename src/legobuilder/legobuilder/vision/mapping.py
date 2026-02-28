@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import cv2
 
@@ -21,25 +23,48 @@ def increase_contrast_clahe(frame, clip_limit=2.0, grid_size=(8,8)):
     return final
 
 class Mapper:
-    def __init__(self, use_multiple_perspectives: bool, aruco_settings: dict, pixel_to_world_offset: tuple[float, float], logger):
+    def __init__(self, use_multiple_perspectives: bool, aruco_settings: dict, pixel_to_world_offset: tuple[float, float], calibration_interval: float, logger):
         self.use_multiple_perspectives = use_multiple_perspectives
         self.aruco_settings = aruco_settings
         self.pixel_to_world_offset = pixel_to_world_offset
+        self.calibration_interval = calibration_interval
         self.logger = logger
         self.perspective_transforms = {}
         self.marker_pixel_centers = {}
         self.is_calibrated = False
+        self._last_calibration_time = 0.0
+        self._needs_recalibration = False
 
     def ensure_valid_mapping(self, frame: np.ndarray):
-        if self.perspective_transforms == {}:
+        if not self.is_calibrated:
             self.set_mapping(frame)
-            
             if self.perspective_transforms == {}:
                 self.logger.warning("Perspective transform not set. Either markers not present or obstructed by objects.")
                 return False
-            
             self.logger.info("Perspective transform set")
             self.is_calibrated = True
+            self._last_calibration_time = time.time()
+            return True
+
+        if self._needs_recalibration:
+            # NOTE: no need to copy because these dicts get set to new initialized dicts in set_mapping
+            prev_transforms = self.perspective_transforms
+            prev_centers = self.marker_pixel_centers
+            self.set_mapping(frame)
+            if self.perspective_transforms == {}:
+                self.perspective_transforms = prev_transforms
+                self.marker_pixel_centers = prev_centers
+                self.logger.warning("Recalibration failed, keeping previous calibration.")
+                return True
+            self.logger.info("Perspective transform recalibrated")
+            self._needs_recalibration = False
+            self._last_calibration_time = time.time()
+            return True
+
+        if (self.calibration_interval > 0
+                and (time.time() - self._last_calibration_time) >= self.calibration_interval):
+            self._needs_recalibration = True
+
         return True
     
     def set_mapping(self, frame: np.ndarray):
@@ -50,6 +75,7 @@ class Mapper:
         frame = frame.copy()
         
         perspective_transforms = {}
+        marker_pixel_centers = {}
         missing_markers = []
         
         for name, _ in self.aruco_settings.items():
@@ -100,15 +126,16 @@ class Mapper:
         
             M = cv2.getPerspectiveTransform(uvMarkers, xyMarkers)
             perspective_transforms[name] = M
-            self.marker_pixel_centers[name] = np.mean(uvMarkers, axis=0)
+            marker_pixel_centers[name] = np.mean(uvMarkers, axis=0)
         
         if len(missing_markers) > 0 and self.use_multiple_perspectives:
             self.logger.warning(f"set_perspective_transform: Missing markers ({missing_markers}) for multiple perspectives, not setting transforms")
             return
         else:
             self.perspective_transforms = perspective_transforms
+            self.marker_pixel_centers = marker_pixel_centers
             
-        self.logger.info(f"Perspective transforms: {self.perspective_transforms}")
+        self.logger.debug(f"Perspective transforms: {self.perspective_transforms}")
     
     def pixel2world(self, u: int, v: int) -> tuple[float, float]:
         def _pixel_to_world(uv: tuple[int, int], M: np.ndarray, aruco_cnt_xy: tuple[float, float]) -> tuple[float, float]:

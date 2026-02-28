@@ -76,7 +76,36 @@ Visualization Manager:
           Show Axes: false
           Show Trail: false
           Value: true
+        camera_link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        camera_mount:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
         elbowmotor:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        finger_left:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        finger_right:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        gripper_base:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        grippermotor:
           Alpha: 1
           Show Axes: false
           Show Trail: false
@@ -109,6 +138,21 @@ Visualization Manager:
           Alpha: 1
           Show Axes: false
           Show Trail: false
+        wrist_bracket:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        wrist_roll_motor:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        wrist_tilt_motor:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
       Mass Properties:
         Inertia: false
         Mass: false
@@ -123,25 +167,43 @@ Visualization Manager:
       Filter (whitelist): ""
       Frame Timeout: 15
       Frames:
-        All Enabled: true
+        All Enabled: false
         basemotor:
-          Value: true
+          Value: false
         baseplate:
+          Value: false
+        camera_link:
           Value: true
+        camera_mount:
+          Value: false
         elbowmotor:
-          Value: true
+          Value: false
+        finger_left:
+          Value: false
+        finger_right:
+          Value: false
+        gripper_base:
+          Value: false
+        grippermotor:
+          Value: false
         lbracket:
-          Value: true
+          Value: false
         lowerarm:
-          Value: true
+          Value: false
         shouldermotor:
-          Value: true
+          Value: false
         tip:
           Value: true
         upperarm:
-          Value: true
+          Value: false
         world:
           Value: true
+        wrist_bracket:
+          Value: false
+        wrist_roll_motor:
+          Value: false
+        wrist_tilt_motor:
+          Value: false
       Marker Scale: 1
       Name: TF
       Show Arrows: true
@@ -152,12 +214,25 @@ Visualization Manager:
           baseplate:
             basemotor:
               lbracket:
+                grippermotor:
+                  {}
                 shouldermotor:
-                  upperarm:
+                  lowerarm:
                     elbowmotor:
-                      lowerarm:
-                        tip:
-                          {}
+                      upperarm:
+                        wrist_tilt_motor:
+                          wrist_bracket:
+                            camera_mount:
+                              camera_link:
+                                {}
+                            wrist_roll_motor:
+                              gripper_base:
+                                finger_left:
+                                  {}
+                                finger_right:
+                                  {}
+                                tip:
+                                  {}
       Update Interval: 0
       Value: true
   Enabled: true
@@ -206,7 +281,7 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 4.837461948394775
+      Distance: 2.5528829097747803
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
@@ -221,10 +296,10 @@ Visualization Manager:
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.009999999776482582
-      Pitch: 0.40539801120758057
+      Pitch: 0.6453978419303894
       Target Frame: <Fixed Frame>
       Value: Orbit (rviz)
-      Yaw: 0.7453980445861816
+      Yaw: 6.198584079742432
     Saved: ~
 Window Geometry:
   Displays:

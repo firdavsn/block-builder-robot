@@ -19,7 +19,7 @@ def generate_launch_description():
     # LOCATE FILES
 
     # Locate the RVIZ configuration file.
-    rvizcfg = os.path.join(pkgdir('legobuilder'), 'rviz/viewurdfandimage.rviz')
+    rvizcfg = os.path.join(pkgdir('legobuilder'), 'rviz/urdf_image.rviz')
 
     # Locate/load the robot's URDF file (XML).
     urdf = os.path.join(pkgdir('legobuilder'), 'urdf/fivedof.urdf')
@@ -75,9 +75,7 @@ def generate_launch_description():
     
     # Return the description, built as a python list.
     return LaunchDescription([
-
-        # Drive the robot from the touchtable code.
-        node_rviz,
+        # node_rviz,
         node_robot_state_publisher,
         node_hebi,
         node_trajectory,

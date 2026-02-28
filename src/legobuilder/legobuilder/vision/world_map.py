@@ -1,356 +1,511 @@
 """
-3D world mapping via depth camera fusion.
+Thin composition shell over VoxelStore for 3D world mapping.
 
-Supports two modes:
-  - TSDF volume integration (Open3D ScalableTSDFVolume) for noise-averaged reconstruction
-  - Simple voxel-downsampled point cloud accumulation for lightweight use
+WorldMap delegates ALL probabilistic operations (log-odds updates, decay,
+frustum miss, confidence filtering, pruning) to the underlying VoxelStore.
+It adds:
 
-The WorldMap class is node-agnostic: it is a pure Python data structure that can be
-owned by any ROS node (typically the detector node).
+- **Range filtering** in camera frame before delegation to VoxelStore.
+- **Open3D PointCloud construction** from confidence-filtered voxel data.
+- **PointCloud2 message building** with packed RGB (lazy ROS imports).
+- **Compressed .npz persistence** (save/load round-trips full state + config).
+- **Publish throttle** via ``WorldMapConfig.publish_every_n_scans``.
+
+The class is node-agnostic: no ROS dependencies at module level.  The
+``to_pointcloud2_msg()`` method lazily imports ``sensor_msgs`` types.
 """
 
 import numpy as np
 import open3d as o3d
 from typing import Optional
 
-from legobuilder.config import WorldMapConfig, T_CAMERA_TIP_TRANSLATION, T_CAMERA_TIP_RPY
-from legobuilder.kinematics.transform_utils import T_from_Rp, R_from_RPY
+from legobuilder.config import WorldMapConfig
+from legobuilder.vision.voxel_store import VoxelStore, HeightResult
 
 
 class WorldMap:
-    """
-    Maintains a 3D map of the environment by fusing depth images from multiple
-    camera poses into a unified representation.
+    """Probabilistic 3D world map backed by a sparse VoxelStore.
 
-    The camera pose in world frame is:
-        T_world_camera = T_world_tip @ T_tip_camera
-    where T_world_tip comes from FK (sent by the brain), and T_tip_camera is
-    the fixed calibration offset for the camera mounting on the end-effector.
+    Maintains a VoxelStore internally via composition.  All storage,
+    Bayesian updates, decay, frustum miss, and pruning are handled by
+    the store.  WorldMap adds range filtering, Open3D / PointCloud2
+    construction, persistence, and convenience properties.
     """
 
-    def __init__(self, config: Optional[WorldMapConfig] = None, logger=None):
-        """
-        Args:
-            config: WorldMapConfig with TSDF/accumulation parameters.
-            logger: Optional ROS-style logger for diagnostics.
-        """
+    def __init__(
+        self,
+        config: Optional[WorldMapConfig] = None,
+        logger=None,
+    ) -> None:
         self.config = config or WorldMapConfig()
-        self._logger = logger
-        self._frame_count = 0
+        self._store = VoxelStore(self.config, logger)
+        # self.logger = logger
+        self.logger = None
 
-        # Default camera intrinsics (updated from CameraInfo at runtime)
-        self._intrinsics = o3d.camera.PinholeCameraIntrinsic(
-            width=1280, height=720,
-            fx=640.0, fy=640.0, cx=640.0, cy=360.0
-        )
-        self._intrinsics_set = False
-
-        # Camera-to-tip fixed transform
-        self._T_tip_camera = self._build_camera_offset()
-
-        # Initialize storage
-        self._init_storage()
-
-    def _init_storage(self):
-        """Initialize or reinitialize the TSDF volume or accumulated cloud."""
-        if self.config.use_tsdf:
-            self._volume = o3d.pipelines.integration.ScalableTSDFVolume(
-                voxel_length=self.config.voxel_length,
-                sdf_trunc=self.config.sdf_trunc,
-                color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8,
-            )
-        else:
-            self._accumulated_cloud = o3d.geometry.PointCloud()
-
-    def _build_camera_offset(self) -> np.ndarray:
-        """
-        Build the fixed 4x4 transform from the tip FK frame to the camera
-        optical frame, using the calibration constants from config.
-        """
-        R = R_from_RPY(*T_CAMERA_TIP_RPY)
-        p = np.array(T_CAMERA_TIP_TRANSLATION, dtype=float)
-        return T_from_Rp(R, p)
+    # -- Properties ----------------------------------------------------------
 
     @property
-    def T_tip_camera(self) -> np.ndarray:
-        """The fixed tip-to-camera mounting offset transform."""
-        return self._T_tip_camera.copy()
+    def frame_count(self) -> int:
+        """Number of scans integrated so far."""
+        return self._store.scan_index
 
-    def update_intrinsics(self, width: int, height: int,
-                          fx: float, fy: float, cx: float, cy: float):
+    @property
+    def has_data(self) -> bool:
+        """Whether at least one scan has been integrated."""
+        return self._store.scan_index > 0
+
+    # -- Integration ---------------------------------------------------------
+
+    def integrate(
+        self,
+        points: np.ndarray,
+        colors: np.ndarray,
+        T_world_camera: np.ndarray,
+    ) -> None:
+        """Integrate a point cloud frame into the map.
+
+        Applies range filtering in camera frame before delegating to
+        VoxelStore for the full probabilistic pipeline.
+
+        Args:
+            points: ``(N, 3)`` float array of XYZ in **camera** frame.
+            colors: ``(N, 3)`` float or uint8 array of RGB per point.
+            T_world_camera: ``(4, 4)`` camera-to-world homogeneous transform.
         """
-        Update camera intrinsics from actual camera parameters.
-        Typically called once when a CameraInfo message is first received.
-        """
-        self._intrinsics = o3d.camera.PinholeCameraIntrinsic(
-            width=width, height=height,
-            fx=fx, fy=fy, cx=cx, cy=cy,
-        )
-        self._intrinsics_set = True
-        if self._logger:
-            self._logger.info(
-                f"WorldMap: intrinsics updated — {width}x{height} "
-                f"fx={fx:.1f} fy={fy:.1f} cx={cx:.1f} cy={cy:.1f}"
+        # Range filter in camera frame (Z = depth).
+        z = points[:, 2]
+        mask = (z >= self.config.range_min) & (z <= self.config.range_max)
+
+        if self.logger:
+            self.logger.info(
+                f"WorldMap.integrate: {len(points)} pts in, "
+                f"z range [{z.min():.3f}, {z.max():.3f}], "
+                f"range filter [{self.config.range_min}, {self.config.range_max}] "
+                f"→ {mask.sum()} pts survive range filter"
             )
 
-    def update_intrinsics_from_camera_info(self, camera_info_msg):
-        """
-        Update intrinsics from a sensor_msgs/CameraInfo message.
+        points = points[mask]
+        colors = colors[mask]
+
+        if len(points) == 0:
+            # Still run decay / frustum miss / pruning via empty integrate.
+            self._store.integrate(
+                np.empty((0, 3), dtype=np.float64),
+                np.empty((0, 3), dtype=np.float32),
+                T_world_camera,
+            )
+            return
+
+        n_new = self._store.integrate(points, colors, T_world_camera)
+
+        if self.logger:
+            self.logger.info(
+                f"WorldMap: scan {self._store.scan_index}: "
+                f"{len(points)} pts → {n_new} new voxels, "
+                f"{self._store.voxel_count} total voxels"
+            )
+
+    # -- Internal helpers ----------------------------------------------------
+
+    def _get_filtered_data(
+        self,
+        confidence_min: Optional[float] = None,
+    ) -> dict[str, np.ndarray]:
+        """Return confidence-filtered voxel data from the store.
 
         Args:
-            camera_info_msg: ROS CameraInfo message with K matrix.
-        """
-        K = camera_info_msg.k
-        self.update_intrinsics(
-            width=camera_info_msg.width,
-            height=camera_info_msg.height,
-            fx=K[0], fy=K[4], cx=K[2], cy=K[5],
-        )
-
-    # ─── Integration ──────────────────────────────────────────────────
-
-    def integrate(self, depth_image: np.ndarray, T_world_camera: np.ndarray,
-                  color_image: Optional[np.ndarray] = None):
-        """
-        Integrate a single depth frame into the map.
-
-        This is the main entry point, called by the detector on each scan.
-
-        Args:
-            depth_image: HxW uint16 array (raw depth in sensor units, e.g. mm).
-            T_world_camera: 4x4 camera-to-world homogeneous transform.
-            color_image: Optional HxWx3 uint8 RGB image for colored point clouds.
-        """
-        depth_m = self._preprocess_depth(depth_image)
-
-        if self.config.use_tsdf:
-            self._integrate_tsdf(depth_m, color_image, T_world_camera)
-        else:
-            self._integrate_accumulate(depth_m, color_image, T_world_camera)
-
-        self._frame_count += 1
-        if self._logger:
-            self._logger.debug(f"WorldMap: integrated frame {self._frame_count}")
-
-    def _preprocess_depth(self, depth_image: np.ndarray) -> np.ndarray:
-        """
-        Scale raw depth to meters and filter out-of-range pixels.
+            confidence_min: Log-odds threshold.  ``None`` uses
+                ``WorldMapConfig.confidence_threshold``.
 
         Returns:
-            Float32 depth image in meters; invalid pixels set to 0.
+            Dict with keys ``'keys'``, ``'centers'``, ``'log_odds'``,
+            ``'obs_count'``, ``'last_scan'``, ``'colors'``.  Arrays are
+            masked to only include voxels above the confidence threshold.
         """
-        depth_m = depth_image.astype(np.float32) * self.config.depth_scale
-        depth_m[depth_m < self.config.depth_min] = 0.0
-        depth_m[depth_m > self.config.depth_max] = 0.0
-        return depth_m
+        data = self._store.get_all_data()
 
-    def _integrate_tsdf(self, depth_m: np.ndarray,
-                        color_image: Optional[np.ndarray],
-                        T_world_camera: np.ndarray):
-        """Integrate one frame into the TSDF volume."""
-        depth_o3d = o3d.geometry.Image(depth_m)
+        if len(data['log_odds']) == 0:
+            return data
 
-        if color_image is not None:
-            color_o3d = o3d.geometry.Image(np.ascontiguousarray(color_image))
-            rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(
-                color_o3d, depth_o3d,
-                depth_scale=1.0,  # already in meters
-                depth_trunc=self.config.depth_max,
-                convert_rgb_to_intensity=False,
-            )
-        else:
-            # Create a dummy white color image
-            h, w = depth_m.shape[:2]
-            white = np.full((h, w, 3), 255, dtype=np.uint8)
-            color_o3d = o3d.geometry.Image(white)
-            rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(
-                color_o3d, depth_o3d,
-                depth_scale=1.0,
-                depth_trunc=self.config.depth_max,
-                convert_rgb_to_intensity=False,
-            )
-
-        # Open3D expects the extrinsic as world-to-camera (camera extrinsic matrix)
-        extrinsic = np.linalg.inv(T_world_camera)
-        self._volume.integrate(rgbd, self._intrinsics, extrinsic)
-
-    def _integrate_accumulate(self, depth_m: np.ndarray,
-                              color_image: Optional[np.ndarray],
-                              T_world_camera: np.ndarray):
-        """Simple accumulation: depth → point cloud → transform → merge → downsample."""
-        depth_o3d = o3d.geometry.Image(depth_m)
-
-        if color_image is not None:
-            color_o3d = o3d.geometry.Image(np.ascontiguousarray(color_image))
-            rgbd = o3d.geometry.RGBDImage.create_from_color_and_depth(
-                color_o3d, depth_o3d,
-                depth_scale=1.0,
-                depth_trunc=self.config.depth_max,
-                convert_rgb_to_intensity=False,
-            )
-            pcd = o3d.geometry.PointCloud.create_from_rgbd_image(rgbd, self._intrinsics)
-        else:
-            pcd = o3d.geometry.PointCloud.create_from_depth_image(depth_o3d, self._intrinsics)
-
-        # Transform from camera frame to world frame
-        pcd.transform(T_world_camera)
-
-        # Merge with accumulated cloud
-        self._accumulated_cloud += pcd
-
-        # Downsample to bound memory
-        self._accumulated_cloud = self._accumulated_cloud.voxel_down_sample(
-            voxel_size=self.config.downsample_voxel_size
+        thresh = (
+            confidence_min
+            if confidence_min is not None
+            else self.config.confidence_threshold
         )
+        mask = data['log_odds'] > thresh
 
-    # ─── Extraction ───────────────────────────────────────────────────
+        return {k: v[mask] for k, v in data.items()}
 
-    def get_point_cloud(self, remove_outliers: bool = True) -> o3d.geometry.PointCloud:
-        """
-        Extract the current map as an Open3D PointCloud.
+    # -- Point cloud extraction ----------------------------------------------
+
+    def get_point_cloud(
+        self,
+        confidence_min: Optional[float] = None,
+    ) -> o3d.geometry.PointCloud:
+        """Build an Open3D PointCloud from confidence-filtered voxel data.
 
         Args:
-            remove_outliers: If True, apply statistical outlier removal.
+            confidence_min: Log-odds threshold.  ``None`` uses config value.
 
         Returns:
-            Point cloud in world frame.
+            Open3D PointCloud with voxel centres as points and stored RGB
+            colours.  Empty PointCloud if no data passes the filter.
         """
-        if self.config.use_tsdf:
-            pcd = self._volume.extract_point_cloud()
-        else:
-            pcd = o3d.geometry.PointCloud(self._accumulated_cloud)
+        data = self._get_filtered_data(confidence_min)
+        pcd = o3d.geometry.PointCloud()
 
-        if remove_outliers and len(pcd.points) > 0:
-            pcd, _ = pcd.remove_statistical_outlier(
-                nb_neighbors=self.config.outlier_nb_neighbors,
-                std_ratio=self.config.outlier_std_ratio,
+        positions = data['positions']
+        if len(positions) == 0:
+            return pcd
+
+        pcd.points = o3d.utility.Vector3dVector(positions)
+        colors = data['colors']
+        if len(colors) > 0:
+            pcd.colors = o3d.utility.Vector3dVector(
+                colors.astype(np.float64)
             )
 
         return pcd
 
-    def get_mesh(self) -> o3d.geometry.TriangleMesh:
-        """
-        Extract a triangle mesh via marching cubes (TSDF mode only).
+    def get_numpy_points(
+        self,
+        confidence_min: Optional[float] = None,
+    ) -> np.ndarray:
+        """Return Nx3 float64 array of confidence-filtered voxel centres.
+
+        Args:
+            confidence_min: Log-odds threshold.  ``None`` uses config value.
 
         Returns:
-            Triangle mesh in world frame.
-
-        Raises:
-            RuntimeError: If not in TSDF mode.
+            ``(N, 3)`` float64 array, or ``(0, 3)`` if no data.
         """
-        if not self.config.use_tsdf:
-            raise RuntimeError("Mesh extraction is only supported in TSDF mode")
-        return self._volume.extract_triangle_mesh()
-
-    def get_numpy_points(self, remove_outliers: bool = True) -> np.ndarray:
-        """
-        Get map points as an Nx3 numpy array.
-
-        Returns:
-            Nx3 float64 array of (x, y, z) in world frame.
-            Empty (0, 3) array if no data.
-        """
-        pcd = self.get_point_cloud(remove_outliers=remove_outliers)
-        points = np.asarray(pcd.points)
-        if len(points) == 0:
+        data = self._get_filtered_data(confidence_min)
+        positions = data['positions']
+        if len(positions) == 0:
             return np.empty((0, 3), dtype=np.float64)
-        return points
+        return positions
 
-    # ─── Spatial Queries ──────────────────────────────────────────────
-
-    def query_height(self, x: float, y: float,
-                     radius: float = 0.02) -> Optional[float]:
-        """
-        Query the surface height (max Z) at a given (x, y) location.
-
-        Useful for determining block stacking heights.
+    def get_numpy_points_colors(
+        self,
+        confidence_min: Optional[float] = None,
+    ) -> tuple[np.ndarray, Optional[np.ndarray]]:
+        """Return confidence-filtered points and colours as numpy arrays.
 
         Args:
-            x, y: World coordinates to query.
-            radius: XY search radius in meters.
+            confidence_min: Log-odds threshold.  ``None`` uses config value.
 
         Returns:
-            Max Z value within the radius, or None if no points found.
+            Tuple ``(points, colors)`` where *points* is ``(N, 3)`` float64
+            and *colors* is ``(N, 3)`` float32 or ``None`` if no data.
         """
-        points = self.get_numpy_points(remove_outliers=True)
-        if len(points) == 0:
-            return None
+        data = self._get_filtered_data(confidence_min)
+        positions = data['positions']
+        if len(positions) == 0:
+            return np.empty((0, 3), dtype=np.float64), None
+        colors = data['colors']
+        if len(colors) == 0:
+            return positions, None
+        return positions, colors
 
-        dists_xy = np.linalg.norm(points[:, :2] - np.array([x, y]), axis=1)
-        mask = dists_xy < radius
-        if not np.any(mask):
-            return None
+    # -- Spatial queries -----------------------------------------------------
 
-        return float(np.max(points[mask, 2]))
-
-    def query_region(self, center: np.ndarray,
-                     radius: float) -> o3d.geometry.PointCloud:
-        """
-        Get all points within a given radius of a 3D center point.
-
-        Uses a KD-tree for efficient spatial lookup.
+    def query_height(
+        self,
+        x: float,
+        y: float,
+        radius: float = 0.02,
+        obs_min: int = 2,
+    ) -> Optional[HeightResult]:
+        """Query maximum height at ``(x, y)`` via VoxelStore.
 
         Args:
-            center: 3D point [x, y, z] in world frame.
-            radius: Search radius in meters.
+            x: X position in world frame.
+            y: Y position in world frame.
+            radius: XY search radius (metres).
+            obs_min: Minimum observation count (inclusive).
 
         Returns:
-            Point cloud containing only the points within the sphere.
+            :class:`HeightResult` or ``None``.
         """
-        pcd = self.get_point_cloud(remove_outliers=False)
-        if len(pcd.points) == 0:
-            return o3d.geometry.PointCloud()
+        return self._store.query_height(x, y, radius, obs_min=obs_min)
 
-        kdtree = o3d.geometry.KDTreeFlann(pcd)
-        _, indices, _ = kdtree.search_radius_vector_3d(center.astype(np.float64), radius)
-
-        if len(indices) == 0:
-            return o3d.geometry.PointCloud()
-
-        return pcd.select_by_index(indices)
-
-    # ─── Lifecycle ────────────────────────────────────────────────────
-
-    def reset(self):
-        """Clear the map and reinitialize storage."""
-        self._frame_count = 0
-        self._init_storage()
-        if self._logger:
-            self._logger.info("WorldMap: reset")
-
-    @property
-    def frame_count(self) -> int:
-        """Number of depth frames integrated so far."""
-        return self._frame_count
-
-    @property
-    def has_data(self) -> bool:
-        """Whether at least one frame has been integrated."""
-        return self._frame_count > 0
-
-    # ─── Persistence ──────────────────────────────────────────────────
-
-    def save(self, path: str):
-        """
-        Save the current map as a .ply point cloud file.
+    def query_region(
+        self,
+        xy_center: np.ndarray,
+        radius: float,
+        z_min: float = -float('inf'),
+        z_max: float = float('inf'),
+        confidence_min: Optional[float] = None,
+    ) -> dict[str, np.ndarray]:
+        """Query voxels in a cylindrical region via VoxelStore.
 
         Args:
-            path: File path (should end in .ply).
+            xy_center: Length-2 array ``[x, y]`` in world frame.
+            radius: XY search radius (metres).
+            z_min: Minimum Z (inclusive).
+            z_max: Maximum Z (inclusive).
+            confidence_min: Log-odds threshold.
+
+        Returns:
+            Dict of numpy arrays (centres, colours, log_odds, obs_count, keys).
         """
-        pcd = self.get_point_cloud(remove_outliers=True)
-        o3d.io.write_point_cloud(path, pcd)
-        if self._logger:
-            self._logger.info(f"WorldMap: saved {len(pcd.points)} points to {path}")
+        return self._store.query_region(
+            xy_center, radius, z_min=z_min, z_max=z_max,
+            confidence_min=confidence_min,
+        )
+
+    def clear_region(self, center: np.ndarray, radius: float) -> int:
+        """Remove all voxels within a sphere via VoxelStore.
+
+        Args:
+            center: Length-3 array ``[x, y, z]`` in world frame.
+            radius: Spherical clearing radius (metres).
+
+        Returns:
+            Number of voxels removed.
+        """
+        return self._store.clear_region(center, radius)
+
+    # -- Lifecycle -----------------------------------------------------------
+
+    def reset(self) -> None:
+        """Clear the map and reinitialise the VoxelStore."""
+        self._store.reset()
+        if self.logger:
+            self.logger.info("WorldMap: reset")
+
+    # -- Publishing helpers --------------------------------------------------
+
+    def should_publish(self) -> bool:
+        """Check whether to publish a PointCloud2 this scan.
+
+        Returns ``True`` when ``scan_index % publish_every_n_scans == 0``.
+        """
+        return self._store.scan_index % self.config.publish_every_n_scans == 0
+
+    def to_pointcloud2_msg(
+        self,
+        stamp,
+        frame_id: str = 'world',
+        confidence_min: Optional[float] = None,
+    ):
+        """Build a ``sensor_msgs/PointCloud2`` from confidence-filtered data.
+
+        Uses lazy ROS imports so that WorldMap can be instantiated and
+        tested without a ROS environment.
+
+        Args:
+            stamp: ROS ``Time`` message for the header stamp.
+            frame_id: TF frame for the header (default ``'world'``).
+            confidence_min: Log-odds threshold.  ``None`` uses config value.
+
+        Returns:
+            ``PointCloud2`` message, or ``None`` if no data passes filter.
+        """
+        from sensor_msgs.msg import PointCloud2, PointField
+        from std_msgs.msg import Header
+
+        data = self._get_filtered_data(confidence_min)
+        positions = data['positions']
+        if len(positions) == 0:
+            # Debug: show raw store state before filtering
+            raw = self._store.get_all_data()
+            n_raw = len(raw['log_odds'])
+            lo_stats = ""
+            if n_raw > 0:
+                lo_stats = (f", log_odds range [{raw['log_odds'].min():.3f}, "
+                            f"{raw['log_odds'].max():.3f}]")
+            if self.logger:
+                self.logger.info(
+                    f"WorldMap: no points to publish "
+                    f"(confidence_min={confidence_min}, "
+                    f"thresh={self.config.confidence_threshold}, "
+                    f"raw_voxels={n_raw}{lo_stats}), skipping publish"
+                )
+            return None
+
+        colors = data['colors']
+        has_color = len(colors) > 0
+
+        msg = PointCloud2()
+        msg.header = Header()
+        msg.header.stamp = stamp
+        msg.header.frame_id = frame_id
+        msg.height = 1
+        msg.width = len(positions)
+
+        if has_color:
+            msg.fields = [
+                PointField(name='x', offset=0,
+                           datatype=PointField.FLOAT32, count=1),
+                PointField(name='y', offset=4,
+                           datatype=PointField.FLOAT32, count=1),
+                PointField(name='z', offset=8,
+                           datatype=PointField.FLOAT32, count=1),
+                PointField(name='rgb', offset=12,
+                           datatype=PointField.FLOAT32, count=1),
+            ]
+            msg.point_step = 16  # 3 * float32 + 1 packed rgb float32
+
+            # Pack [0,1] colours into bit-packed uint32 viewed as float32.
+            rgb_clipped = np.clip(colors, 0.0, 1.0)
+            rgb_uint8 = (rgb_clipped * 255).astype(np.uint8)
+            rgb_packed = (
+                rgb_uint8[:, 0].astype(np.uint32) << 16
+                | rgb_uint8[:, 1].astype(np.uint32) << 8
+                | rgb_uint8[:, 2].astype(np.uint32)
+            )
+            rgb_float = rgb_packed.view(np.float32)
+
+            xyz_f32 = positions.astype(np.float32)
+            packed = np.column_stack((xyz_f32, rgb_float))
+            msg.data = packed.tobytes()
+        else:
+            msg.fields = [
+                PointField(name='x', offset=0,
+                           datatype=PointField.FLOAT32, count=1),
+                PointField(name='y', offset=4,
+                           datatype=PointField.FLOAT32, count=1),
+                PointField(name='z', offset=8,
+                           datatype=PointField.FLOAT32, count=1),
+            ]
+            msg.point_step = 12  # 3 * float32
+            msg.data = positions.astype(np.float32).tobytes()
+
+        msg.is_bigendian = False
+        msg.row_step = msg.point_step * msg.width
+        msg.is_dense = True
+
+        return msg
+
+    # -- Persistence ---------------------------------------------------------
+
+    def save(self, path: str) -> None:
+        """Persist all voxel state and config to a compressed ``.npz`` file.
+
+        Args:
+            path: File path (should end in ``.npz``).
+        """
+        data = self._store.get_all_data()
+
+        save_dict: dict[str, np.ndarray] = {
+            'keys': data['keys'],
+            'log_odds': data['log_odds'],
+            'obs_count': data['obs_count'],
+            'last_scan': data['last_scan'],
+            'colors': data['colors'],
+            'scan_index': np.array(self._store.scan_index),
+        }
+
+        # Persist all config fields with ``config_`` prefix.
+        cfg = self.config
+        save_dict['config_voxel_resolution'] = np.array(cfg.voxel_resolution)
+        save_dict['config_range_min'] = np.array(cfg.range_min)
+        save_dict['config_range_max'] = np.array(cfg.range_max)
+        save_dict['config_log_odds_prior'] = np.array(cfg.log_odds_prior)
+        save_dict['config_log_odds_hit'] = np.array(cfg.log_odds_hit)
+        save_dict['config_log_odds_miss'] = np.array(cfg.log_odds_miss)
+        save_dict['config_log_odds_max'] = np.array(cfg.log_odds_max)
+        save_dict['config_log_odds_min'] = np.array(cfg.log_odds_min)
+        save_dict['config_obs_count_max'] = np.array(cfg.obs_count_max)
+        save_dict['config_decay_after_scans'] = np.array(cfg.decay_after_scans)
+        save_dict['config_decay_factor'] = np.array(cfg.decay_factor)
+        save_dict['config_prune_interval'] = np.array(cfg.prune_interval)
+        save_dict['config_confidence_threshold'] = np.array(
+            cfg.confidence_threshold
+        )
+        save_dict['config_camera_hfov'] = np.array(cfg.camera_hfov)
+        save_dict['config_camera_vfov'] = np.array(cfg.camera_vfov)
+        save_dict['config_publish_every_n_scans'] = np.array(
+            cfg.publish_every_n_scans
+        )
+        save_dict['config_workspace_base_xy'] = cfg.workspace_base_xy
+        save_dict['config_workspace_inner_radius'] = np.array(cfg.workspace_inner_radius)
+        save_dict['config_workspace_outer_radius'] = np.array(cfg.workspace_outer_radius)
+        save_dict['config_workspace_z_min'] = np.array(cfg.workspace_z_min)
+        save_dict['config_workspace_z_max'] = np.array(cfg.workspace_z_max)
+
+        # Kalman state
+        save_dict['config_kalman_enabled'] = np.array(cfg.kalman_enabled)
+        save_dict['config_kalman_process_noise'] = np.array(cfg.kalman_process_noise)
+        save_dict['config_kalman_measurement_noise'] = np.array(cfg.kalman_measurement_noise)
+
+        if cfg.kalman_enabled:
+            kf_data = self._store.get_kalman_data()
+            if kf_data is not None:
+                save_dict['kf_mean'] = kf_data['kf_mean']
+                save_dict['kf_var'] = kf_data['kf_var']
+                save_dict['kf_n'] = kf_data['kf_n']
+
+        np.savez_compressed(path, **save_dict)
+
+        if self.logger:
+            self.logger.info(
+                f"WorldMap: saved {self._store.voxel_count} voxels to {path}"
+            )
 
     @staticmethod
-    def load(path: str) -> o3d.geometry.PointCloud:
-        """
-        Load a point cloud from a .ply file.
+    def load(path: str) -> 'WorldMap':
+        """Load a WorldMap from a compressed ``.npz`` file.
+
+        Static factory that reconstructs the WorldMapConfig and VoxelStore
+        state from the persisted arrays.
 
         Args:
-            path: File path to load.
+            path: File path to load (should end in ``.npz``).
 
         Returns:
-            Open3D PointCloud.
+            A new :class:`WorldMap` with restored config and voxel state.
         """
-        return o3d.io.read_point_cloud(path)
+        data = np.load(path, allow_pickle=False)
+
+        # Reconstruct config from ``config_*`` keys.
+        config = WorldMapConfig(
+            voxel_resolution=float(data['config_voxel_resolution']),
+            range_min=float(data['config_range_min']),
+            range_max=float(data['config_range_max']),
+            log_odds_prior=float(data['config_log_odds_prior']),
+            log_odds_hit=float(data['config_log_odds_hit']),
+            log_odds_miss=float(data['config_log_odds_miss']),
+            log_odds_max=float(data['config_log_odds_max']),
+            log_odds_min=float(data['config_log_odds_min']),
+            obs_count_max=int(data['config_obs_count_max']),
+            decay_after_scans=int(data['config_decay_after_scans']),
+            decay_factor=float(data['config_decay_factor']),
+            prune_interval=int(data['config_prune_interval']),
+            confidence_threshold=float(data['config_confidence_threshold']),
+            camera_hfov=float(data['config_camera_hfov']),
+            camera_vfov=float(data['config_camera_vfov']),
+            publish_every_n_scans=int(data['config_publish_every_n_scans']),
+            workspace_base_xy=data['config_workspace_base_xy'].copy(),
+            workspace_inner_radius=float(data['config_workspace_inner_radius']),
+            workspace_outer_radius=float(data['config_workspace_outer_radius']),
+            workspace_z_min=float(data['config_workspace_z_min']),
+            workspace_z_max=float(data['config_workspace_z_max']),
+            kalman_enabled=bool(data.get('config_kalman_enabled', np.array(False))),
+            kalman_process_noise=float(data.get('config_kalman_process_noise', np.array(1e-8))),
+            kalman_measurement_noise=float(data.get('config_kalman_measurement_noise', np.array(9e-6))),
+        )
+
+        wm = WorldMap(config)
+
+        # Build Kalman kwargs for _restore_from_arrays (optional).
+        kf_kwargs = {}
+        if config.kalman_enabled and 'kf_mean' in data:
+            kf_kwargs = {
+                'kf_mean': data['kf_mean'],
+                'kf_var': data['kf_var'],
+                'kf_n': data['kf_n'],
+            }
+
+        wm._store._restore_from_arrays(
+            keys=data['keys'],
+            log_odds=data['log_odds'],
+            obs_count=data['obs_count'],
+            last_scan=data['last_scan'],
+            colors=data['colors'],
+            scan_index=int(data['scan_index']),
+            **kf_kwargs,
+        )
+
+        return wm

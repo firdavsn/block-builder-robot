@@ -27,6 +27,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/IKRequestMsg.msg"
   "msg/IKResponseMsg.msg"
   "msg/ScanRequestMsg.msg"
+  "msg/GripCheckRequestMsg.msg"
+  "msg/GripCheckResponseMsg.msg"
   DEPENDENCIES geometry_msgs std_msgs
 )
 

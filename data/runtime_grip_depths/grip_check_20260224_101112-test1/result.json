@@ -1,0 +1,16 @@
+{
+  "quality": "DIAGONAL",
+  "quality_int": 1,
+  "diagonal_score": 12.904686340255049,
+  "height_score": 0.0,
+  "column_stds": [
+    11.40477248999305,
+    12.148919063186472,
+    13.11795771595223,
+    13.803438421444506,
+    14.048344010698989
+  ],
+  "n_high_columns": 5,
+  "request_id": "test1",
+  "timestamp": "20260224_101112"
+}

@@ -20,6 +20,7 @@ from legobuilder.kinematics.gravity import WeightModel
 from legobuilder.config import (
     MANIPULATOR_RATE as RATE,
     Q_READY,
+    NUM_DOFS,
     JOINT_NAMES,
     DURATION,
     OUTER_RADIUS,
@@ -32,6 +33,8 @@ from legobuilder.config import (
     EFFORT_ERROR_THRESHOLD,
     STARTUP_GRAV_DURATION,
     TEST_GRAVITY,
+    TEST_GRIPPER,
+    TEST_GRIPPER_EFFORT,
     ARC_HEIGHT,
     ARC_SPEED,
     HEARTBEAT_RATE,
@@ -206,7 +209,7 @@ class ManipulatorNode(Node):
         msg.header.frame_id = 'world'
         msg.states_executed = self.states_executed
         self.pub_trajectory_complete.publish(msg)
-        self.logger.info(f"Published trajectory complete: {self.states_executed} states executed")
+        self.logger.debug(f"Published trajectory complete: {self.states_executed} states executed")
 
     def publish_contact(self, contact_type: int = ContactMsg.CONTACT_COLLISION):
         """Publish contact/collision event to brain."""
@@ -246,7 +249,7 @@ class ManipulatorNode(Node):
         msg.gripper_position = float(self.q[GRIPPER_JOINT_INDEX])
         msg.states_remaining = len(self.trajectory.trajectory_states)
         self.pub_grip_failure.publish(msg)
-        self.logger.info(
+        self.logger.debug(
             f"Published grip failure: gripper_pos={msg.gripper_position:.4f}"
             f" states_remaining={msg.states_remaining}"
         )
@@ -360,17 +363,17 @@ class ManipulatorNode(Node):
 
         # Execute based on command type
         if msg.command == TrajectoryCommandMsg.COMMAND_REPLACE:
-            self.logger.info(f"REPLACE: Clearing queue, adding {len(states_to_add)} states")
+            self.logger.debug(f"REPLACE: Clearing queue, adding {len(states_to_add)} states")
             self.trajectory.clear_states(self.q)
             self.states_executed = 0
             self.trajectory.add_states(states_to_add, prioritize=False)
 
         elif msg.command == TrajectoryCommandMsg.COMMAND_APPEND_FRONT:
-            self.logger.info(f"APPEND_FRONT: Adding {len(states_to_add)} states to front")
+            self.logger.debug(f"APPEND_FRONT: Adding {len(states_to_add)} states to front")
             self.trajectory.add_states(states_to_add, prioritize=True)
 
         elif msg.command == TrajectoryCommandMsg.COMMAND_APPEND_BACK:
-            self.logger.info(f"APPEND_BACK: Adding {len(states_to_add)} states to back")
+            self.logger.debug(f"APPEND_BACK: Adding {len(states_to_add)} states to back")
             self.trajectory.add_states(states_to_add, prioritize=False)
 
         else:
@@ -408,8 +411,8 @@ class ManipulatorNode(Node):
             p_th, v_th, e_th = _get_error_thresholds()
             pos_error = np.linalg.norm(self.qc - self.q) > p_th
             vel_error = np.linalg.norm(self.qdc - self.qd) > v_th
-            # eff_error = np.linalg.norm(self.tauc - self.tau) > e_th
-            eff_error = False
+            eff_error = np.linalg.norm(self.tauc - self.tau) > e_th
+            # eff_error = False
             
             # self.logger.info(
             #     f"Position Error: {np.linalg.norm(self.qc - self.q):.2f} (th={p_th:.2f}), "
@@ -476,7 +479,6 @@ class ManipulatorNode(Node):
 
         # Check for grip failure (commanded closed + holding state + fully closed = no object)
         if self.trajectory.check_grip_failure(self.q):
-            self.logger.info("Grip failure: gripper fully closed, no object held")
             self.publish_grip_failure()
             
             # self.trajectory.clear_states(self.q)
@@ -500,10 +502,19 @@ class ManipulatorNode(Node):
         # Force gripper to be closed
         # q[-1] = -0.5
         
-        # Update commands for when testing gravity
+        # Limp arm for gravity testing
         if TEST_GRAVITY:
             q = np.array([])
             qd = np.array([])
+
+        # Limp arm for gripper testing, but hold wrist roll at 0
+        if TEST_GRIPPER:
+            q = np.full(NUM_DOFS, np.nan)
+            qd = np.full(NUM_DOFS, np.nan)
+            roll_idx = JOINT_NAMES.index("wrist_roll")
+            q[roll_idx] = 0.0
+            qd[roll_idx] = 0.0
+            tau[GRIPPER_JOINT_INDEX] = TEST_GRIPPER_EFFORT
         
         # Send commands
         self.sendcmd(q, qd, tau)

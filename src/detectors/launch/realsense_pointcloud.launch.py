@@ -43,7 +43,7 @@ def generate_launch_description():
               'enable_color':            'true',    # enable color stream
               'enable_infra1':           'false',   # enable infra1 stream
               'enable_infra2':           'false',   # enable infra2 stream
-              'enable_depth':            'true',    # enable depth stream
+              'enable_depth':            'false',    # enable depth stream
               'align_depth.enable':      'false',   # enabled aligned depth
               'pointcloud.enable':       'true',    # Turn on point cloud
               'allow_no_texture_points': 'true'}    # All points without texture

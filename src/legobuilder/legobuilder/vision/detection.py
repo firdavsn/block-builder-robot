@@ -10,6 +10,7 @@ from legobuilder.schemas import (
     ContourInfo,
     CircleContourInfo,
     RectangleContourInfo,
+    SquareContourInfo,
     ObjectType, Object, Color
 )
 from legobuilder.vision.mapping import Mapper
@@ -24,21 +25,27 @@ from legobuilder.config import (
     ERODE_DILATE_ITERATIONS,
     CIRCLE_CONTOUR_TOLERANCE,
     RECTANGLE_CONTOUR_TOLERANCE,
+    SQUARE_CONTOUR_TOLERANCE,
+    SQUARE_LENGTH_THRESH,
     CLUSTERING_SETTINGS,
     PRESENCE_DURATION_THRESHOLD,
     ABSENCE_DURATION_TOLERANCE,
     STABILITY_THRESHOLDS,
     SMOOTHING_WINDOW_DURATION,
+    CALIBRATION_INTERVAL,
 )
 
 class DetectorConfig(BaseModel):
     use_multiple_perspectives: bool = USE_MULTIPLE_PERSPECTIVES
     aruco_settings: dict = ARUCO_SETTINGS
     pixel_to_world_offset: tuple[float, float] = PIXEL_TO_WORLD_OFFSET
+    calibration_interval: float = CALIBRATION_INTERVAL
     hsv_limits: dict = HSV_LIMITS
     erode_dilate_iterations: int = ERODE_DILATE_ITERATIONS
     circle_contour_tolerance: float = CIRCLE_CONTOUR_TOLERANCE
     rectangle_contour_tolerance: float = RECTANGLE_CONTOUR_TOLERANCE
+    square_contour_tolerance: float = SQUARE_CONTOUR_TOLERANCE
+    square_length_threshold: float = SQUARE_LENGTH_THRESH
     clustering_settings: dict = CLUSTERING_SETTINGS
     presence_duration_threshold: float = PRESENCE_DURATION_THRESHOLD
     absence_duration_tolerance: float = ABSENCE_DURATION_TOLERANCE
@@ -69,6 +76,8 @@ class Detector:
         self.erode_dilate_iterations = detector_config.erode_dilate_iterations
         self.circle_contour_tolerance = detector_config.circle_contour_tolerance
         self.rectangle_contour_tolerance = detector_config.rectangle_contour_tolerance
+        self.square_contour_tolerance = detector_config.square_contour_tolerance
+        self.square_length_threshold = detector_config.square_length_threshold
         self.clustering_settings = detector_config.clustering_settings
         self.presence_duration_threshold = detector_config.presence_duration_threshold
         self.absence_duration_tolerance = detector_config.absence_duration_tolerance
@@ -86,10 +95,14 @@ class Detector:
             use_multiple_perspectives=detector_config.use_multiple_perspectives,
             aruco_settings=detector_config.aruco_settings,
             pixel_to_world_offset=detector_config.pixel_to_world_offset,
+            calibration_interval=detector_config.calibration_interval,
             logger = logger
         )
         
         self.bridge = cv_bridge.CvBridge()
+
+        self._depth_server_url = None
+        self.grip_analyzer = None
 
     def get_t(self):
         now = self.clock.now()
@@ -222,38 +235,99 @@ class Detector:
             )
             
             return is_rectangle, rectangle_contour_info
-        
+            
         def is_contour_square(
             contour: arr, tolerance: float
         ) -> tuple[bool, RectangleContourInfo]:
-            is_rectangle, rectangle_contour_info = is_contour_rectangle(contour, tolerance)
-            if not is_rectangle:
-                return False, None
+            rect = cv2.minAreaRect(contour)
+            (ur, vr), (width, length), angle = rect
+            corners = cv2.boxPoints(rect)
             
-            # Check if width and length are similar enough to be a square
-            max_dim = max(rectangle_contour_info.width, rectangle_contour_info.length)
-            if abs(rectangle_contour_info.width - rectangle_contour_info.length) / max_dim < tolerance:
-                return True, rectangle_contour_info
-            else:
+            # Check if area of enclosed circle much different than area of rectangle
+            ((cu, cv), radius) = cv2.minEnclosingCircle(contour)
+            circle_area = np.pi * (radius ** 2)
+            rectangle_area = width * length
+            is_rectangle = abs(circle_area - rectangle_area) / rectangle_area > (1 - tolerance)
+            
+            if not is_rectangle:
+                return is_rectangle, None
+            
+            corner_uvs = [(int(c[0]), int(c[1])) for c in corners]
+            corner_xys = [self.mapper.pixel2world(c[0], c[1]) for c in corners]
+            center_xy: tuple[float, float] = self.mapper.pixel2world(int(ur), int(vr))
+            
+            # NOTE: no need to worry about edge cases
+            # Find corner xy with lowest y
+            bottom_corner_index = np.argmin([c[1] for c in corner_xys])
+            bottom_corner = corner_xys[bottom_corner_index]
+
+            # Find right-most corner
+            remaining_corners = [c for i, c in enumerate(corner_xys) if i != bottom_corner_index]
+            right_corner_index = np.argmax([c[0] for c in remaining_corners])
+            right_corner = remaining_corners[right_corner_index]
+
+            # Get the angle between the bottom corner and the second corner of the long edge using atan2
+            delta_x = right_corner[0] - bottom_corner[0]
+            delta_y = right_corner[1] - bottom_corner[1]
+            angle = np.arctan2(delta_y, delta_x)  # radians
+
+            side_length = np.sqrt((right_corner[0] - bottom_corner[0])**2 + (right_corner[1] - bottom_corner[1])**2)
+            if side_length < self.square_length_threshold:
+                # self.logger.info(f"is_square_contour: side length {side_length:.3f} below threshold {self.square_length_threshold}, not a square")
                 return False, None
+
+            if angle > np.pi / 2:
+                angle -= np.pi / 2
+            elif angle < 0:
+                angle += np.pi / 2
+            
+            # Compute quaternion
+            half_angle = angle / 2.0
+            qx = 0.0
+            qy = 0.0
+            qz = np.sin(half_angle)
+            qw = np.cos(half_angle)
+            quaternion = (qx, qy, qz, qw)
+            
+            square_contour_info = SquareContourInfo(
+                t=self.get_t(),
+                frame_idx=self.curr_frame_idx,
+                is_square=True,
+                center_uv=(int(ur), int(vr)),
+                center_xy=center_xy,
+                size=length,
+                corner_uvs=corner_uvs,
+                corner_xys=corner_xys,
+                angle=angle,
+                quaternion=quaternion
+            )
+            
+            aspect_ratio = max(width, length) / min(width, length)
+            if abs(aspect_ratio - 1) < tolerance:
+                return True, square_contour_info
+            else:
+                # self.logger.info(f"is_square_contour: aspect ratio {aspect_ratio:.3f} not close enough to 1, not a square")
+                return False, None
+
         
         # is_circle, circle_contour_info = is_contour_circle(contour, self.circle_contour_tolerance)
         is_circle = False # Only detecting blocks
         
-        is_rectangle, rectangle_contour_info = is_contour_rectangle(contour, self.rectangle_contour_tolerance)
-        # is_rectangle = False
+        # is_rectangle, rectangle_contour_info = is_contour_rectangle(contour, self.rectangle_contour_tolerance)
+        is_rectangle = False
 
-        # is_square, rectangle_contour_info = is_contour_square(contour, self.rectangle_contour_tolerance)
-        is_square = False # Only detecting blocks, not distinguishing squares vs rectangles
+        is_square, square_contour_info = is_contour_square(contour, self.square_contour_tolerance)
+        # is_square = False # Only detecting blocks, not distinguishing squares vs rectangles
 
-        if is_circle and is_rectangle:
-            self.logger.warning("Contour is both circle and rectangle?")
+        if sum([is_circle, is_rectangle, is_square]) > 1:
+            self.logger.warning("Contour is two of (circle, rectangle, square?")
         
         if is_circle and circle_contour_info is not None:
             return circle_contour_info
         elif is_rectangle and rectangle_contour_info is not None:
             return rectangle_contour_info
-
+        elif is_square and square_contour_info is not None:
+            return square_contour_info
     
     def draw_annotated_shape_contour(
         self, frame: arr, contour_info: ContourInfo
@@ -298,11 +372,33 @@ class Detector:
                 3,                       # thickness
                 cv2.LINE_AA
             )
+        
+        elif contour_info.is_square:
+            (ur, vr) = contour_info.center_uv
+            corner_uvs = contour_info.corner_uvs
+            center_xy = contour_info.center_xy
+            
+            for i in range(len(corner_uvs)):
+                u1, v1 = corner_uvs[i]
+                u2, v2 = corner_uvs[(i+1) % len(corner_uvs)]
+                cv2.line(frame, (u1, v1), (u2, v2), self.yellow, 2)
+            cv2.circle(frame, (ur, vr), 3, self.red, -1)
+            
+            cv2.putText(
+                frame, 
+                f"({center_xy[0]:.2f}, {center_xy[1]:.2f}), {np.degrees(contour_info.angle):.1f} deg", 
+                (ur - 60, vr - 20),      # Location
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1.2,                     # fontScale
+                (255, 0, 0), 
+                3,                       # thickness
+                cv2.LINE_AA
+            )
                 
         else:
             self.logger.warning("Contour is neither circle nor rectangle?")
     
-    def perceive(self, img_msg) -> tuple[arr, list[ContourInfo]]:
+    def perceive(self, img_msg) -> tuple[arr, list[ContourInfo], arr]:
         """
         Perceive objects without buffering or detection.
         Returns raw contour info for brain node to process.
@@ -316,7 +412,6 @@ class Detector:
         frame, frame_hsv = self.process_img_msg(img_msg)
         segmentations = np.zeros(frame.shape, dtype=np.uint8)
         
-
         calibrated = self.mapper.ensure_valid_mapping(frame)
         if not calibrated:
             self.logger.warning("Mapper not calibrated yet. Cannot perceive objects.")
@@ -353,7 +448,81 @@ class Detector:
             overlap_count += (mask > 0).astype(np.uint8)
         
         segmentations[overlap_count > 1] = self.white
+        h, w = segmentations.shape[:2]
+        cv2.putText(segmentations, f'DETECTOR/SEGMENTATIONS ({w}x{h})', (10, 60),
+                    cv2.FONT_HERSHEY_SIMPLEX, 2, (255, 255, 255), 4, cv2.LINE_AA)
 
         self.curr_frame_idx += 1
 
         return frame, contour_infos, segmentations
+
+    def init_depth_anything_model(
+        self,
+        model_id: str = 'depth-anything/Depth-Anything-V2-Base-hf',
+        server_url: str = 'http://localhost:8000'
+    ):
+        from legobuilder.vision.grip_analyzer import GripAnalyzer
+
+        self._depth_server_url = server_url
+        self.grip_analyzer = GripAnalyzer()
+        self.logger.info(f"Depth server URL: {server_url}")
+
+    def _check_depth_server(self) -> bool:
+        """Check if the external depth server is reachable and ready."""
+        import urllib.request
+        try:
+            req = urllib.request.Request(f"{self._depth_server_url}/health", method='GET')
+            with urllib.request.urlopen(req, timeout=1) as resp:
+                return b'"ready":true' in resp.read()
+        except Exception:
+            return False
+
+    def analyze_grip(self, color_frame: np.ndarray, request_id: str = ''):
+        """Run depth estimation via external server and grip analysis.
+
+        Returns:
+            (GripAnalysisResult, depth_map) where depth_map is uint8 numpy
+            array or None on failure.
+        """
+        import urllib.request
+        import urllib.parse
+        import cv2
+        from legobuilder.vision.grip_analyzer import GripAnalysisResult, GripQuality
+
+        if self._depth_server_url is None:
+            return GripAnalysisResult(quality=GripQuality.NO_FRAME), None
+
+        if not self._check_depth_server():
+            self.logger.warn("Depth server not reachable, try again shortly")
+            return GripAnalysisResult(quality=GripQuality.NO_FRAME), None
+
+        # Encode frame as JPEG for transfer
+        _, jpeg_bytes = cv2.imencode('.jpg', cv2.cvtColor(color_frame, cv2.COLOR_RGB2BGR))
+
+        # Build multipart/form-data request
+        boundary = b'----DepthBoundary'
+        body = (
+            b'--' + boundary + b'\r\n'
+            b'Content-Disposition: form-data; name="file"; filename="frame.jpg"\r\n'
+            b'Content-Type: image/jpeg\r\n\r\n'
+            + jpeg_bytes.tobytes() +
+            b'\r\n--' + boundary + b'--\r\n'
+        )
+        qs = urllib.parse.urlencode({'request_id': request_id})
+        req = urllib.request.Request(
+            f"{self._depth_server_url}/depth?{qs}",
+            data=body,
+            headers={'Content-Type': f'multipart/form-data; boundary={boundary.decode()}'},
+            method='POST',
+        )
+
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                dh = int(resp.headers['X-Depth-Height'])
+                dw = int(resp.headers['X-Depth-Width'])
+                depth_map = np.frombuffer(resp.read(), dtype=np.uint8).reshape(dh, dw)
+        except Exception as e:
+            self.logger.error(f"Depth server request failed: {e}")
+            return GripAnalysisResult(quality=GripQuality.NO_FRAME), None
+
+        return self.grip_analyzer.analyze(depth_map), depth_map

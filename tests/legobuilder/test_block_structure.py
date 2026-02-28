@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Simple script to exercise BlockStructure methods and visualize."""
+"""Simple script to exercise BlockStructure methods."""
 
+import logging
 from legobuilder.brain.block_structure import BlockStructure
 from legobuilder.schemas import ObjectType
 
-s = BlockStructure(4, 4, 4)
+logger = logging.getLogger("test_block_structure")
+
+s = BlockStructure(logger=logger, max_length=4, max_width=4, max_height=4)
 print(s)
 
 # Stack two blocks at (0, 0)
