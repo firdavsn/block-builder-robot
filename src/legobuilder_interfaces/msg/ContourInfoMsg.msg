@@ -12,6 +12,10 @@ int32 shape_type
 # Common fields - world coordinates
 float32 center_x
 float32 center_y
+float32 center_z
+
+int32 center_u
+int32 center_v
 
 # Circle-specific (valid if shape_type == CIRCLE)
 int32 radius_px
@@ -26,11 +30,18 @@ geometry_msgs/Quaternion quaternion
 # 4 corners, ordered from cv2.boxPoints
 float32[] corner_world_xs
 float32[] corner_world_ys
+int32[] corner_world_us
+int32[] corner_world_vs
+
+# Face Connections
+float32[] face_conns_xs
+float32[] face_conns_ys
+float32[] face_conns_zs
 
 # Color constants
-int32 ORANGE = 0
-int32 YELLOW = 1
-int32 BLUE = 2
-int32 GREEN = 3
-int32 RED = 4
+int32 ORANGE = 1
+int32 YELLOW = 2
+int32 BLUE = 3
+int32 GREEN = 4
+int32 RED = 5
 int32 color

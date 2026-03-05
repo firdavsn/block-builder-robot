@@ -2,7 +2,8 @@
 Sparse dict-based voxel grid for probabilistic world mapping.
 
 Stores per-voxel occupancy (log-odds), observation count, last-seen scan index,
-and RGB color in parallel numpy arrays keyed by integer (ix, iy, iz) tuples.
+RGB color, and optional Kalman refinement state in a single structured numpy
+array (VOXEL_DTYPE) keyed by integer (ix, iy, iz) tuples via a companion dict.
 No Open3D dependency -- pure numpy/dict data structure.
 """
 
@@ -11,7 +12,18 @@ from typing import Optional
 
 import numpy as np
 
-from legobuilder.config import WorldMapConfig
+from legobuilder.config import WorldMapConfig, BLOCK_SIZE
+
+VOXEL_DTYPE = np.dtype([
+    ('key',       np.int32,   (3,)),
+    ('log_odds',  np.float32),
+    ('obs_count', np.int32),
+    ('last_scan', np.int32),
+    ('color',     np.float32, (3,)),
+    ('kf_mean',   np.float64, (3,)),
+    ('kf_var',    np.float64, (3,)),
+    ('kf_n',      np.int32),
+])
 
 
 @dataclass(frozen=True)
@@ -39,8 +51,11 @@ class VoxelStore:
     """Sparse voxel grid with Bayesian occupancy, decay, and frustum miss.
 
     Storage is keyed by integer (ix, iy, iz) tuples derived from
-    world-frame coordinates.  Parallel arrays hold per-voxel state: log-odds
-    occupancy, observation count, last-seen scan index, and RGB color.
+    world-frame coordinates.  A single structured numpy array
+    (self._data, dtype=VOXEL_DTYPE) holds all per-voxel state: log-odds
+    occupancy, observation count, last-seen scan index, RGB color, and
+    optional Kalman position refinement fields.  A companion dict
+    (self._voxels) provides O(1) key-to-index lookup.
 
     Each integrate() call runs the full probabilistic pipeline:
 
@@ -51,7 +66,7 @@ class VoxelStore:
        of view but not observed this scan
     4. Pruning -- periodic garbage collection of dead voxels (near L_MIN)
 
-    The grid doubles its backing arrays on demand so that typical integrate()
+    The grid doubles its backing array on demand so that typical integrate()
     calls involve only bulk numpy operations plus a dict-membership check over
     the (usually 1-10 K) unique voxels per frame.
     """
@@ -82,25 +97,12 @@ class VoxelStore:
             bx[0] + r, bx[1] + r, cfg.workspace_z_max
         ])
 
-        # Pre-allocate parallel arrays.
+        # Pre-allocate structured array.
         self._capacity: int = 1024
         self._size: int = 0
 
         self._voxels: dict[tuple[int, int, int], int] = {}
-        self._log_odds = np.zeros(self._capacity, dtype=np.float32)
-        self._obs_count = np.zeros(self._capacity, dtype=np.int32)
-        self._last_scan = np.zeros(self._capacity, dtype=np.int32)
-        self._colors = np.zeros((self._capacity, 3), dtype=np.float32)
-        self._keys = np.zeros((self._capacity, 3), dtype=np.int32)
-
-        # Kalman position refinement -- conditional allocation
-        self._kf_mean: Optional[np.ndarray] = None   # (C, 3) float64
-        self._kf_var: Optional[np.ndarray] = None    # (C, 3) float64
-        self._kf_n: Optional[np.ndarray] = None      # (C,)   int32
-        if self._config.kalman_enabled:
-            self._kf_mean = np.zeros((self._capacity, 3), dtype=np.float64)
-            self._kf_var = np.zeros((self._capacity, 3), dtype=np.float64)
-            self._kf_n = np.zeros(self._capacity, dtype=np.int32)
+        self._data = np.zeros(self._capacity, dtype=VOXEL_DTYPE)
 
         self._scan_index: int = 0
 
@@ -110,21 +112,7 @@ class VoxelStore:
         self._size = 0
         self._scan_index = 0
         self._capacity = 1024
-        self._log_odds = np.zeros(self._capacity, dtype=np.float32)
-        self._obs_count = np.zeros(self._capacity, dtype=np.int32)
-        self._last_scan = np.zeros(self._capacity, dtype=np.int32)
-        self._colors = np.zeros((self._capacity, 3), dtype=np.float32)
-        self._keys = np.zeros((self._capacity, 3), dtype=np.int32)
-
-        # Kalman reset
-        if self._config.kalman_enabled:
-            self._kf_mean = np.zeros((self._capacity, 3), dtype=np.float64)
-            self._kf_var = np.zeros((self._capacity, 3), dtype=np.float64)
-            self._kf_n = np.zeros(self._capacity, dtype=np.int32)
-        else:
-            self._kf_mean = None
-            self._kf_var = None
-            self._kf_n = None
+        self._data = np.zeros(self._capacity, dtype=VOXEL_DTYPE)
 
     # ── State Restoration ────────────────────────────────────────────────
 
@@ -173,12 +161,12 @@ class VoxelStore:
         while self._capacity < n:
             self._grow(n)
 
-        # Copy arrays into internal slots.
-        self._keys[:n] = keys
-        self._log_odds[:n] = log_odds
-        self._obs_count[:n] = obs_count
-        self._last_scan[:n] = last_scan
-        self._colors[:n] = colors
+        # Copy arrays into structured array fields.
+        self._data['key'][:n] = keys
+        self._data['log_odds'][:n] = log_odds
+        self._data['obs_count'][:n] = obs_count
+        self._data['last_scan'][:n] = last_scan
+        self._data['color'][:n] = colors
 
         # Rebuild the voxel lookup dict.
         self._voxels.clear()
@@ -190,9 +178,9 @@ class VoxelStore:
 
         # Restore Kalman state if available and enabled.
         if self._config.kalman_enabled and kf_mean is not None:
-            self._kf_mean[:n] = kf_mean
-            self._kf_var[:n] = kf_var
-            self._kf_n[:n] = kf_n
+            self._data['kf_mean'][:n] = kf_mean
+            self._data['kf_var'][:n] = kf_var
+            self._data['kf_n'][:n] = kf_n
 
     # ── Properties ────────────────────────────────────────────────────────
 
@@ -210,15 +198,11 @@ class VoxelStore:
     def memory_bytes(self) -> int:
         """Estimate memory usage in bytes.
 
-        Accounts for parallel arrays (float32 log_odds + int32 obs_count +
-        int32 last_scan + 3*float32 color + 3*int32 keys = 36 bytes per
-        voxel) plus approximate CPython dict overhead (~100 bytes per entry
-        for dict with tuple keys).  When Kalman is enabled, adds 52 bytes
-        per voxel (3*8 float64 mean + 3*8 float64 var + 4 int32 count).
+        Accounts for the structured array (VOXEL_DTYPE.itemsize = 88 bytes
+        per voxel, always includes Kalman fields) plus approximate CPython
+        dict overhead (~100 bytes per entry for dict with tuple keys).
         """
-        per_voxel_array = 4 + 4 + 4 + 12 + 12  # 36 bytes
-        if self._config.kalman_enabled:
-            per_voxel_array += 24 + 24 + 4  # 52 bytes for Kalman arrays
+        per_voxel_array = VOXEL_DTYPE.itemsize  # 88 bytes
         per_voxel_dict = 100  # approximate CPython overhead
         return self._size * (per_voxel_array + per_voxel_dict)
 
@@ -252,15 +236,15 @@ class VoxelStore:
         if idx is None:
             return None
         result = {
-            "log_odds": float(self._log_odds[idx]),
-            "obs_count": int(self._obs_count[idx]),
-            "last_scan": int(self._last_scan[idx]),
-            "color": self._colors[idx].copy(),
+            "log_odds": float(self._data['log_odds'][idx]),
+            "obs_count": int(self._data['obs_count'][idx]),
+            "last_scan": int(self._data['last_scan'][idx]),
+            "color": self._data['color'][idx].copy(),
         }
-        if self._config.kalman_enabled and self._kf_mean is not None:
-            result["kf_mean"] = self._kf_mean[idx].copy()
-            result["kf_var"] = self._kf_var[idx].copy()
-            result["kf_n"] = int(self._kf_n[idx])
+        if self._config.kalman_enabled:
+            result["kf_mean"] = self._data['kf_mean'][idx].copy()
+            result["kf_var"] = self._data['kf_var'][idx].copy()
+            result["kf_n"] = int(self._data['kf_n'][idx])
         return result
 
     # ── Bulk Data Access ──────────────────────────────────────────────────
@@ -287,16 +271,18 @@ class VoxelStore:
                 "colors": np.empty((0, 3), dtype=np.float32),
             }
 
-        keys = self._keys[:n].copy()
+        keys = self._data['key'][:n].copy()
         res = self._config.voxel_resolution
         centers = (keys.astype(np.float64) + 0.5) * res + self._bounds_min
 
         # Positions: refined (Kalman) where available, centroids otherwise.
-        if self._config.kalman_enabled and self._kf_mean is not None:
+        if self._config.kalman_enabled:
             positions = centers.copy()
-            refined_mask = self._kf_n[:n] >= 2
+            refined_mask = self._data['kf_n'][:n] >= 2
             if np.any(refined_mask):
-                positions[refined_mask] = self._kf_mean[:n][refined_mask]
+                positions[refined_mask] = (
+                    self._data['kf_mean'][:n][refined_mask]
+                )
         else:
             positions = centers
 
@@ -304,21 +290,21 @@ class VoxelStore:
             "keys": keys,
             "centers": centers,
             "positions": positions,
-            "log_odds": self._log_odds[:n].copy(),
-            "obs_count": self._obs_count[:n].copy(),
-            "last_scan": self._last_scan[:n].copy(),
-            "colors": self._colors[:n].copy(),
+            "log_odds": self._data['log_odds'][:n].copy(),
+            "obs_count": self._data['obs_count'][:n].copy(),
+            "last_scan": self._data['last_scan'][:n].copy(),
+            "colors": self._data['color'][:n].copy(),
         }
 
     def get_kalman_data(self) -> Optional[dict[str, np.ndarray]]:
         """Return Kalman state arrays for persistence, or None if disabled."""
-        if not self._config.kalman_enabled or self._kf_mean is None:
+        if not self._config.kalman_enabled:
             return None
         n = self._size
         return {
-            'kf_mean': self._kf_mean[:n].copy(),
-            'kf_var': self._kf_var[:n].copy(),
-            'kf_n': self._kf_n[:n].copy(),
+            'kf_mean': self._data['kf_mean'][:n].copy(),
+            'kf_var': self._data['kf_var'][:n].copy(),
+            'kf_n': self._data['kf_n'][:n].copy(),
         }
 
     def voxel_center(self, key: tuple[int, int, int]) -> np.ndarray:
@@ -381,7 +367,7 @@ class VoxelStore:
         Returns
         -------
         HeightResult or None
-            A :class:`HeightResult` with max_z, voxel_count, and
+            A HeightResult with max_z, voxel_count, and
             mean_log_odds; or None if no voxels pass the filters.
         """
         n = self._size
@@ -396,7 +382,7 @@ class VoxelStore:
 
         res = self._config.voxel_resolution
         centers = (
-            self._keys[:n].astype(np.float64) + 0.5
+            self._data['key'][:n].astype(np.float64) + 0.5
         ) * res + self._bounds_min
 
         # Cylindrical (XY-only) distance.
@@ -404,8 +390,8 @@ class VoxelStore:
 
         mask = (
             (dxy < radius)
-            & (self._log_odds[:n] > conf_thresh)
-            & (self._obs_count[:n] >= obs_min)
+            & (self._data['log_odds'][:n] > conf_thresh)
+            & (self._data['obs_count'][:n] >= obs_min)
         )
 
         if not np.any(mask):
@@ -414,7 +400,9 @@ class VoxelStore:
         return HeightResult(
             max_z=float(np.max(centers[mask, 2])),
             voxel_count=int(np.sum(mask)),
-            mean_log_odds=float(np.mean(self._log_odds[:n][mask])),
+            mean_log_odds=float(
+                np.mean(self._data['log_odds'][:n][mask])
+            ),
         )
 
     def query_region(
@@ -438,9 +426,9 @@ class VoxelStore:
         radius : float
             XY search radius (metres).
         z_min : float
-            Minimum Z (inclusive).
+            Minimum Z (inclusive); meters;
         z_max : float
-            Maximum Z (inclusive).
+            Maximum Z (inclusive); meters;
         confidence_min : float, optional
             Log-odds threshold.  None uses
             WorldMapConfig.confidence_threshold.
@@ -465,7 +453,7 @@ class VoxelStore:
 
         res = self._config.voxel_resolution
         centers = (
-            self._keys[:n].astype(np.float64) + 0.5
+            self._data['key'][:n].astype(np.float64) + 0.5
         ) * res + self._bounds_min
 
         # Cylindrical (XY distance + Z range).
@@ -474,7 +462,7 @@ class VoxelStore:
             (dxy < radius)
             & (centers[:, 2] >= z_min)
             & (centers[:, 2] <= z_max)
-            & (self._log_odds[:n] > conf_thresh)
+            & (self._data['log_odds'][:n] > conf_thresh)
         )
 
         if not np.any(mask):
@@ -482,10 +470,10 @@ class VoxelStore:
 
         return {
             'centers': centers[mask].copy(),
-            'colors': self._colors[:n][mask].copy(),
-            'log_odds': self._log_odds[:n][mask].copy(),
-            'obs_count': self._obs_count[:n][mask].copy(),
-            'keys': self._keys[:n][mask].copy(),
+            'colors': self._data['color'][:n][mask].copy(),
+            'log_odds': self._data['log_odds'][:n][mask].copy(),
+            'obs_count': self._data['obs_count'][:n][mask].copy(),
+            'keys': self._data['key'][:n][mask].copy(),
         }
 
     def clear_region(self, center: np.ndarray, radius: float) -> int:
@@ -493,7 +481,7 @@ class VoxelStore:
 
         Used by the brain to instantly suppress ghost blocks after a pick.
         Voxels are deleted (not reset to L_MIN), and the backing
-        arrays are compacted via :meth:`_compact`.
+        array is compacted via :meth:`_compact`.
 
         Arguments
         ---------
@@ -513,7 +501,7 @@ class VoxelStore:
 
         res = self._config.voxel_resolution
         centers = (
-            self._keys[:n].astype(np.float64) + 0.5
+            self._data['key'][:n].astype(np.float64) + 0.5
         ) * res + self._bounds_min
 
         # Spherical (3D Euclidean) distance.
@@ -620,7 +608,7 @@ class VoxelStore:
         last_colors[inverse] = colors  # last-write-wins
 
         # ── 6b. Per-voxel averaged measurements (Kalman) ─────────────
-        if self._config.kalman_enabled and self._kf_mean is not None:
+        if self._config.kalman_enabled:
             mean_positions = np.zeros((n_unique, 3), dtype=np.float64)
             point_counts = np.zeros(n_unique, dtype=np.int32)
             np.add.at(mean_positions, inverse, points_world.astype(np.float64))
@@ -628,7 +616,7 @@ class VoxelStore:
             mean_positions /= point_counts[:, np.newaxis]
 
         # ── 7. Separate existing vs new voxels ────────────────────────
-        existing_indices = []  # parallel-array indices for existing voxels
+        existing_indices = []  # structured-array indices for existing voxels
         existing_unique = []   # which unique-key row maps to existing
         new_unique = []        # which unique-key row is new
 
@@ -649,28 +637,28 @@ class VoxelStore:
             eu = np.array(existing_unique, dtype=np.intp)
 
             # Log-odds hit + clamp (fancy-index returns copy, must assign back)
-            vals = self._log_odds[ei] + self._config.log_odds_hit
-            np.clip(vals, self._config.log_odds_min, self._config.log_odds_max,
-                    out=vals)
-            self._log_odds[ei] = vals
+            vals = self._data['log_odds'][ei] + self._config.log_odds_hit
+            np.clip(vals, self._config.log_odds_min,
+                    self._config.log_odds_max, out=vals)
+            self._data['log_odds'][ei] = vals
 
             # Obs count + cap
-            counts = self._obs_count[ei] + 1
+            counts = self._data['obs_count'][ei] + 1
             np.minimum(counts, self._config.obs_count_max, out=counts)
-            self._obs_count[ei] = counts
+            self._data['obs_count'][ei] = counts
 
-            self._last_scan[ei] = self._scan_index
-            self._colors[ei] = last_colors[eu]
+            self._data['last_scan'][ei] = self._scan_index
+            self._data['color'][ei] = last_colors[eu]
 
             # Kalman predict+update for existing voxels.
-            if self._config.kalman_enabled and self._kf_mean is not None:
+            if self._config.kalman_enabled:
                 Q = self._config.kalman_process_noise
                 R = self._config.kalman_measurement_noise
                 z_k = mean_positions[eu]   # per-voxel averaged measurement
 
                 # Split: voxels with kf_n==0 (decay-reset) need re-init,
                 # others get normal Kalman update.
-                kf_n_vals = self._kf_n[ei]
+                kf_n_vals = self._data['kf_n'][ei]
                 reset_mask = kf_n_vals == 0
 
                 if np.any(~reset_mask):
@@ -678,30 +666,34 @@ class VoxelStore:
                     upd_ei = ei[~reset_mask]
                     upd_z = z_k[~reset_mask]
 
-                    P_pred = self._kf_var[upd_ei] + Q
+                    P_pred = self._data['kf_var'][upd_ei] + Q
                     K = P_pred / (P_pred + R)
-                    innovation = upd_z - self._kf_mean[upd_ei]
+                    innovation = upd_z - self._data['kf_mean'][upd_ei]
 
-                    new_mean = self._kf_mean[upd_ei] + K * innovation
+                    new_mean = (
+                        self._data['kf_mean'][upd_ei] + K * innovation
+                    )
                     new_var = (1.0 - K) * P_pred
-                    new_n = self._kf_n[upd_ei] + 1
+                    new_n = self._data['kf_n'][upd_ei] + 1
 
-                    self._kf_mean[upd_ei] = new_mean
-                    self._kf_var[upd_ei] = new_var
-                    self._kf_n[upd_ei] = new_n
+                    self._data['kf_mean'][upd_ei] = new_mean
+                    self._data['kf_var'][upd_ei] = new_var
+                    self._data['kf_n'][upd_ei] = new_n
 
                 if np.any(reset_mask):
-                    # Re-initialize decay-reset voxels (same as new-voxel init).
+                    # Re-initialize decay-reset voxels.
                     rst_ei = ei[reset_mask]
-                    rst_eu = np.array(existing_unique, dtype=np.intp)[reset_mask]
+                    rst_eu = np.array(
+                        existing_unique, dtype=np.intp
+                    )[reset_mask]
                     rst_z = z_k[reset_mask]
                     rst_n_pts = point_counts[rst_eu]
                     var_init = np.maximum(
                         R / rst_n_pts[:, np.newaxis], R * 0.5
                     )
-                    self._kf_mean[rst_ei] = rst_z
-                    self._kf_var[rst_ei] = var_init
-                    self._kf_n[rst_ei] = 1
+                    self._data['kf_mean'][rst_ei] = rst_z
+                    self._data['kf_var'][rst_ei] = var_init
+                    self._data['kf_n'][rst_ei] = 1
 
         # ── 9. Insert new voxels ─────────────────────────────────────
         old_size = self._size
@@ -715,11 +707,11 @@ class VoxelStore:
             end = start + n_new
             nu = np.array(new_unique, dtype=np.intp)
 
-            self._log_odds[start:end] = self._config.log_odds_prior
-            self._obs_count[start:end] = 1
-            self._last_scan[start:end] = self._scan_index
-            self._colors[start:end] = last_colors[nu]
-            self._keys[start:end] = unique_keys[nu]
+            self._data['log_odds'][start:end] = self._config.log_odds_prior
+            self._data['obs_count'][start:end] = 1
+            self._data['last_scan'][start:end] = self._scan_index
+            self._data['color'][start:end] = last_colors[nu]
+            self._data['key'][start:end] = unique_keys[nu]
 
             for j, ui in enumerate(new_unique):
                 key = (int(unique_keys[ui, 0]),
@@ -728,17 +720,19 @@ class VoxelStore:
                 self._voxels[key] = start + j
 
             # Kalman initialization for new voxels.
-            if self._config.kalman_enabled and self._kf_mean is not None:
+            if self._config.kalman_enabled:
                 R = self._config.kalman_measurement_noise
                 z_k = mean_positions[nu]
                 n_pts = point_counts[nu]
 
-                # Initial variance: R/n_pts floored at R*0.5 to prevent over-confidence
-                var_init = np.maximum(R / n_pts[:, np.newaxis], R * 0.5)
+                # Initial variance: R/n_pts floored at R*0.5
+                var_init = np.maximum(
+                    R / n_pts[:, np.newaxis], R * 0.5
+                )
 
-                self._kf_mean[start:end] = z_k
-                self._kf_var[start:end] = var_init
-                self._kf_n[start:end] = 1
+                self._data['kf_mean'][start:end] = z_k
+                self._data['kf_var'][start:end] = var_init
+                self._data['kf_n'][start:end] = 1
 
             self._size = end
 
@@ -754,6 +748,10 @@ class VoxelStore:
 
         # ── 12. Periodic pruning ─────────────────────────────────────
         self._maybe_prune()
+
+        # ── 13. Z-remainder filtering and memory eviction ─────────
+        self._apply_z_remainder_filter()
+        self._evict_if_needed()
 
         return n_new
 
@@ -772,25 +770,26 @@ class VoxelStore:
         n = self._size
         if n == 0:
             return
-        staleness = self._scan_index - self._last_scan[:n]
+        d = self._data[:n]
+        staleness = self._scan_index - d['last_scan']
         stale_mask = staleness > self._config.decay_after_scans
         # Only decay positive log-odds
-        decay_mask = stale_mask & (self._log_odds[:n] > 0.0)
+        decay_mask = stale_mask & (d['log_odds'] > 0.0)
         if np.any(decay_mask):
-            self._log_odds[:n][decay_mask] *= self._config.decay_factor
+            d['log_odds'][decay_mask] *= self._config.decay_factor
 
-            # Reset Kalman state for voxels that decayed below confidence threshold.
-            # Only applies to voxels that were actually decayed this call.
-            if self._config.kalman_enabled and self._kf_mean is not None:
+            # Reset Kalman state for voxels that decayed below confidence
+            # threshold. Only applies to voxels actually decayed this call.
+            if self._config.kalman_enabled:
                 decayed_below = (
                     decay_mask
-                    & (self._log_odds[:n] <= self._config.confidence_threshold)
-                    & (self._kf_n[:n] > 0)
+                    & (d['log_odds'] <= self._config.confidence_threshold)
+                    & (d['kf_n'] > 0)
                 )
                 if np.any(decayed_below):
-                    self._kf_mean[:n][decayed_below] = 0.0
-                    self._kf_var[:n][decayed_below] = 0.0
-                    self._kf_n[:n][decayed_below] = 0
+                    d['kf_mean'][decayed_below] = 0.0
+                    d['kf_var'][decayed_below] = 0.0
+                    d['kf_n'][decayed_below] = 0
 
     def _apply_frustum_miss(
         self,
@@ -816,10 +815,10 @@ class VoxelStore:
         if n == 0:
             return
 
-        # Reconstruct voxel centres in world frame from _keys parallel array.
+        # Reconstruct voxel centres in world frame from structured array.
         res = self._config.voxel_resolution
         centers_world = (
-            self._keys[:n].astype(np.float64) + 0.5
+            self._data['key'][:n].astype(np.float64) + 0.5
         ) * res + self._bounds_min
 
         # Transform to camera frame.
@@ -833,23 +832,31 @@ class VoxelStore:
         x = centers_cam[:, 0]
         y = centers_cam[:, 1]
 
-        in_depth = (z >= self._config.range_min) & (z <= self._config.range_max)
+        in_depth = (
+            (z >= self._config.range_min)
+            & (z <= self._config.range_max)
+        )
         in_horiz = np.abs(x) < z * np.tan(self._config.camera_hfov / 2.0)
         in_vert = np.abs(y) < z * np.tan(self._config.camera_vfov / 2.0)
         in_frustum = in_depth & in_horiz & in_vert
 
         # Miss mask: in frustum, not observed, confident enough.
-        confident = self._log_odds[:n] > self._config.confidence_threshold
+        confident = (
+            self._data['log_odds'][:n] > self._config.confidence_threshold
+        )
         miss_mask = in_frustum & ~observed_mask & confident
 
         if np.any(miss_mask):
             # Boolean mask on slice: += works via __setitem__, but np.clip
             # with out= on a boolean-indexed result writes to a copy.
             # Use explicit read-modify-write instead.
-            vals = self._log_odds[:n][miss_mask] + self._config.log_odds_miss
-            np.clip(vals, self._config.log_odds_min, self._config.log_odds_max,
-                    out=vals)
-            self._log_odds[:n][miss_mask] = vals
+            vals = (
+                self._data['log_odds'][:n][miss_mask]
+                + self._config.log_odds_miss
+            )
+            np.clip(vals, self._config.log_odds_min,
+                    self._config.log_odds_max, out=vals)
+            self._data['log_odds'][:n][miss_mask] = vals
 
     def _maybe_prune(self) -> int:
         """Prune dead voxels if at prune interval.
@@ -867,16 +874,111 @@ class VoxelStore:
             return 0
 
         # Keep voxels above pruning threshold (L_MIN + epsilon).
-        keep_mask = self._log_odds[:n] >= (self._config.log_odds_min + 0.01)
+        keep_mask = (
+            self._data['log_odds'][:n]
+            >= (self._config.log_odds_min + 0.01)
+        )
         return self._compact(keep_mask)
+
+    def _apply_z_remainder_filter(self) -> int:
+        """Remove voxels whose z-index is not near a block boundary.
+
+        Computes the distance from each voxel's integer z-index to the
+        nearest block-height multiple in voxel units.  Voxels further
+        than z_remainder_threshold are discarded.  Operates on the raw
+        voxel grid key (integer iz), not Kalman-refined positions, to
+        avoid oscillation from floating-point jitter.
+
+        Returns
+        -------
+        int
+            Number of voxels removed.
+        """
+        if self._config.z_remainder_threshold == float('inf'):
+            return 0
+        n = self._size
+        if n == 0:
+            return 0
+
+        block_height_voxels = (
+            BLOCK_SIZE / self._config.voxel_resolution
+        )
+        iz = self._data['key'][:n, 2].astype(np.float64)
+        remainder = iz % block_height_voxels
+        dist_to_boundary = np.minimum(
+            remainder, block_height_voxels - remainder
+        )
+        keep_mask = dist_to_boundary <= self._config.z_remainder_threshold
+        removed = n - int(np.sum(keep_mask))
+        if removed > 0:
+            self._compact(keep_mask)
+        return removed
+
+    def _evict_if_needed(self) -> int:
+        """Evict excess voxels when store exceeds max_voxels limit.
+
+        Eviction priority (highest score = most evictable):
+        1. Furthest from workspace centre (50% weight)
+        2. Lowest confidence / log-odds (30% weight)
+        3. Oldest unseen / stalest (20% weight)
+
+        Returns
+        -------
+        int
+            Number of voxels evicted.
+        """
+        if self._size <= self._config.max_voxels:
+            return 0
+
+        n = self._size
+        d = self._data[:n]
+        res = self._config.voxel_resolution
+
+        # Distance from workspace centre.
+        centers = (
+            d['key'].astype(np.float64) + 0.5
+        ) * res + self._bounds_min
+        ws_center = self._config.workspace_base_xy
+        dxy = np.linalg.norm(
+            centers[:, :2] - ws_center, axis=1
+        )
+
+        # Normalised scores (higher = more evictable).
+        max_dxy = dxy.max() if dxy.max() > 0 else 1.0
+        dist_score = dxy / max_dxy
+
+        lo_range = (
+            self._config.log_odds_max - self._config.log_odds_min
+        )
+        conf_score = 1.0 - (
+            d['log_odds'] - self._config.log_odds_min
+        ) / (lo_range if lo_range > 0 else 1.0)
+
+        max_scan = max(self._scan_index, 1)
+        age_score = (
+            1.0 - d['last_scan'].astype(np.float64) / max_scan
+        )
+
+        eviction_score = (
+            0.5 * dist_score + 0.3 * conf_score + 0.2 * age_score
+        )
+
+        n_keep = self._config.max_voxels
+        keep_indices = np.argpartition(
+            eviction_score, n_keep
+        )[:n_keep]
+        keep_mask = np.zeros(n, dtype=bool)
+        keep_mask[keep_indices] = True
+        removed = n - n_keep
+        self._compact(keep_mask)
+        return removed
 
     def _compact(self, keep_mask: np.ndarray) -> int:
         """Remove voxels where *keep_mask* is False and defragment.
 
-        Compacts all parallel arrays (_log_odds, _obs_count,
-        _last_scan, _colors, _keys), zeros freed slots, and
-        rebuilds the _voxels dict with updated indices.  This keeps
-        the backing arrays contiguous so vectorised operations remain
+        Compacts the structured array (self._data), zeros freed slots,
+        and rebuilds the _voxels dict with updated indices.  This keeps
+        the backing array contiguous so vectorised operations remain
         efficient after pruning or region clearing.
 
         Arguments
@@ -897,30 +999,12 @@ class VoxelStore:
         if n_removed == 0:
             return 0
 
-        # Compact parallel arrays via fancy indexing.
+        # Compact structured array via fancy indexing.
         keep_indices = np.where(keep_mask)[0]
-
-        self._log_odds[:n_keep] = self._log_odds[keep_indices]
-        self._obs_count[:n_keep] = self._obs_count[keep_indices]
-        self._last_scan[:n_keep] = self._last_scan[keep_indices]
-        self._colors[:n_keep] = self._colors[keep_indices]
-        self._keys[:n_keep] = self._keys[keep_indices]
+        self._data[:n_keep] = self._data[keep_indices]
 
         # Zero out freed slots (defensive).
-        self._log_odds[n_keep:n] = 0.0
-        self._obs_count[n_keep:n] = 0
-        self._last_scan[n_keep:n] = 0
-        self._colors[n_keep:n] = 0.0
-        self._keys[n_keep:n] = 0
-
-        # Compact Kalman arrays.
-        if self._config.kalman_enabled and self._kf_mean is not None:
-            self._kf_mean[:n_keep] = self._kf_mean[keep_indices]
-            self._kf_var[:n_keep] = self._kf_var[keep_indices]
-            self._kf_n[:n_keep] = self._kf_n[keep_indices]
-            self._kf_mean[n_keep:n] = 0.0
-            self._kf_var[n_keep:n] = 0.0
-            self._kf_n[n_keep:n] = 0
+        self._data[n_keep:n] = np.zeros(1, dtype=VOXEL_DTYPE)
 
         # Rebuild dict: old indices are invalid after compaction.
         old_idx_to_key = {v: k for k, v in self._voxels.items()}
@@ -952,36 +1036,12 @@ class VoxelStore:
         ).astype(np.int32)
 
     def _grow(self, min_capacity: int) -> None:
-        """Double backing arrays until they can hold *min_capacity* voxels."""
+        """Double backing array until it can hold *min_capacity* voxels."""
         new_cap = self._capacity
         while new_cap < min_capacity:
             new_cap *= 2
 
-        self._log_odds = _resize_1d(self._log_odds, new_cap)
-        self._obs_count = _resize_1d(self._obs_count, new_cap)
-        self._last_scan = _resize_1d(self._last_scan, new_cap)
-        self._colors = _resize_2d(self._colors, new_cap)
-        self._keys = _resize_2d(self._keys, new_cap)
-
-        if self._config.kalman_enabled and self._kf_mean is not None:
-            self._kf_mean = _resize_2d(self._kf_mean, new_cap)
-            self._kf_var = _resize_2d(self._kf_var, new_cap)
-            self._kf_n = _resize_1d(self._kf_n, new_cap)
-
+        new_data = np.zeros(new_cap, dtype=VOXEL_DTYPE)
+        new_data[:self._size] = self._data[:self._size]
+        self._data = new_data
         self._capacity = new_cap
-
-
-# ── Module-level Helpers ──────────────────────────────────────────────
-
-def _resize_1d(arr: np.ndarray, new_len: int) -> np.ndarray:
-    """Return a new array of *new_len* with existing data copied."""
-    out = np.zeros(new_len, dtype=arr.dtype)
-    out[: len(arr)] = arr
-    return out
-
-
-def _resize_2d(arr: np.ndarray, new_rows: int) -> np.ndarray:
-    """Return a new (new_rows, C) array with existing data copied."""
-    out = np.zeros((new_rows, arr.shape[1]), dtype=arr.dtype)
-    out[: len(arr)] = arr
-    return out

@@ -387,7 +387,7 @@ class BlockManipulator:
             )
             return None, None
         else:
-            self.node.get_logger().info(
+            self.node.get_logger().debug(
                 f"IK converged in {iterations} iters: "
                 f"final_err={final_err:.4f}"
             )

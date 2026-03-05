@@ -34,13 +34,23 @@ from legobuilder.config import (
     CIRCLE_CONTOUR_TOLERANCE,
     RECTANGLE_CONTOUR_TOLERANCE,
     SQUARE_CONTOUR_TOLERANCE,
-    SQUARE_LENGTH_THRESH,
+    SQUARE_LENGTH_RANGE,
+    BLOCK_SIZE,
+    ASPECT_RATIO_THRESHOLD,
+    BLOCK_FILL_RATIO,
     CLUSTERING_SETTINGS,
     PRESENCE_DURATION_THRESHOLD,
     ABSENCE_DURATION_TOLERANCE,
     STABILITY_THRESHOLDS,
     SMOOTHING_WINDOW_DURATION,
     CALIBRATION_INTERVAL,
+    BLOCK_SIZE,
+    WORLDMAP_CONTOUR_MAX_LEVELS,
+    WORLDMAP_CONTOUR_HUE_THRESHOLD,
+    WORLDMAP_CONTOUR_ERODE_DILATE_ITERS,
+    WORLDMAP_CONTOUR_MIN_VOXELS,
+    WORLDMAP_MASK_SCALE,
+    WORLDMAP_COLOR_HUES,
 )
 
 
@@ -51,7 +61,7 @@ class DetectorConfig(BaseModel):
     """Pydantic configuration model for the detection pipeline.
 
     Aggregates all tuneable parameters from config.py into a single
-    validated object passed to the :class:`Detector` constructor.
+    validated object passed to the Detector constructor.
 
     Attributes
     ----------
@@ -64,7 +74,7 @@ class DetectorConfig(BaseModel):
     calibration_interval : float
         Seconds between automatic recalibrations.
     hsv_limits : dict
-        Per-color HSV range arrays keyed by :class:`Color`.
+        Per-color HSV range arrays keyed by Color.
     erode_dilate_iterations : int
         Morphological open/close iteration count.
     circle_contour_tolerance : float
@@ -73,8 +83,10 @@ class DetectorConfig(BaseModel):
         Area-ratio tolerance for rectangle classification.
     square_contour_tolerance : float
         Aspect-ratio tolerance for square classification.
-    square_length_threshold : float
-        Minimum side length (world metres) for a valid square.
+    square_length_range : tuple[float, float]
+        Minimum and maximum side length (world metres) for a valid square.
+    aspect_ratio_threshold: float
+        Maximum aspect ratio (length/width) for square classification.
     clustering_settings : dict
         DBSCAN parameters (eps, min_samples) per color.
     presence_duration_threshold : float
@@ -96,7 +108,9 @@ class DetectorConfig(BaseModel):
     circle_contour_tolerance: float = CIRCLE_CONTOUR_TOLERANCE
     rectangle_contour_tolerance: float = RECTANGLE_CONTOUR_TOLERANCE
     square_contour_tolerance: float = SQUARE_CONTOUR_TOLERANCE
-    square_length_threshold: float = SQUARE_LENGTH_THRESH
+    square_length_range: tuple[float, float] = SQUARE_LENGTH_RANGE
+    block_fill_ratio: float = BLOCK_FILL_RATIO
+    aspect_ratio_threshold: float = ASPECT_RATIO_THRESHOLD
     clustering_settings: dict = CLUSTERING_SETTINGS
     presence_duration_threshold: float = PRESENCE_DURATION_THRESHOLD
     absence_duration_tolerance: float = ABSENCE_DURATION_TOLERANCE
@@ -127,6 +141,29 @@ def get_ewma_weights(T: int, half_life: int = 10) -> list[float]:
     return [p(t) for t in range(1, T+1)][::-1]
 
 
+# ── Voxel Grid Mapper ─────────────────────────────────────────────────
+
+
+class VoxelGridMapper:
+    """Lightweight pixel-to-world mapper for voxel grid images.
+
+    Provides the same pixel2world(u, v) interface as Mapper, using
+    the linear voxel-to-world transformation. Used when running the
+    contour pipeline on 2D images projected from the voxel store.
+    """
+
+    def __init__(self, resolution: float, bounds_min: np.ndarray):
+        self.resolution = resolution
+        self.bounds_min = bounds_min
+        self.is_calibrated = True
+
+    def pixel2world(self, u, v) -> tuple[float, float]:
+        """Convert voxel-grid pixel (u=ix, v=iy) to world XY."""
+        x = (u + 0.5) * self.resolution + self.bounds_min[0]
+        y = (v + 0.5) * self.resolution + self.bounds_min[1]
+        return (x, y)
+
+
 # ── Detector ──────────────────────────────────────────────────────────
 
 
@@ -151,8 +188,12 @@ class Detector:
         Rectangle area-ratio tolerance.
     square_contour_tolerance : float
         Square aspect-ratio tolerance.
-    square_length_threshold : float
-        Minimum side length for valid squares.
+    square_length_range : tuple[float, float]
+        Minimum and maximum side length (world metres) for a valid square.
+    block_fill_ratio: float
+        Minimum ratio of block-colored pixels within square contour for block classification during rectangle separation.
+    aspect_ratio_threshold: float
+        Maximum aspect ratio (length/width) for square classification.
     mapper : Mapper
         ArUco-based pixel-to-world coordinate mapper.
     bridge : cv_bridge.CvBridge
@@ -197,7 +238,9 @@ class Detector:
         self.circle_contour_tolerance = detector_config.circle_contour_tolerance
         self.rectangle_contour_tolerance = detector_config.rectangle_contour_tolerance
         self.square_contour_tolerance = detector_config.square_contour_tolerance
-        self.square_length_threshold = detector_config.square_length_threshold
+        self.square_length_range = detector_config.square_length_range
+        self.block_fill_ratio = detector_config.block_fill_ratio
+        self.aspect_ratio_threshold = detector_config.aspect_ratio_threshold
         self.clustering_settings = detector_config.clustering_settings
         self.presence_duration_threshold = detector_config.presence_duration_threshold
         self.absence_duration_tolerance = detector_config.absence_duration_tolerance
@@ -231,61 +274,75 @@ class Detector:
 
     # ── Public API ────────────────────────────────────────────────
 
-    def perceive(self, img_msg) -> tuple[arr, list[ContourInfo], arr]:
+    def perceive_from_image(self, frame: arr, frame_hsv: arr) -> tuple[arr, list[ContourInfo], arr]:
         """Run the full detection pipeline on a single camera frame.
 
-        Processes the image through color filtering, contour extraction,
+        Processes the frame through color filtering, contour extraction,
         shape classification, and builds a per-color segmentation overlay.
 
         Arguments
         ---------
-        img_msg
-            ROS Image message (must be rgb8 encoding).
+        frame : arr
+            RGB image from the camera.
+        frame_hsv : arr
+            HSV image from the camera.
 
         Returns
         -------
-        tuple[arr, list[ContourInfo], arr]
-            (annotated_frame, contour_infos, segmentation_overlay).
+        tuple[list[ContourInfo], arr]
+            (contour_infos, segmentation_overlay).
         """
-        frame, frame_hsv = self.process_img_msg(img_msg)
         segmentations = np.zeros(frame.shape, dtype=np.uint8)
 
         calibrated = self.mapper.ensure_valid_mapping(frame)
         if not calibrated:
             self.logger.warning(
                 "Mapper not calibrated yet. Cannot perceive objects.")
-            return frame, [], segmentations
+            return [], segmentations
 
         contour_infos = []
         overlap_count = np.zeros(frame.shape[:2], dtype=np.uint8)
+
+        # 1. First build a combined mask and segmentation overlay, 
+        # while counting overlaps for the white overlay later
+        combined_mask = np.zeros(frame.shape[:2], dtype=np.uint8)
         for color in self.hsv_limits.keys():
             mask = self.filter_color(frame_hsv, color)
-            contours = self._get_contours(mask)
-
-            for contour in contours:
-                contour_info = self._process_contour(contour)
-                if contour_info is not None:
-                    contour_info.color = color
-                    contour_infos.append(contour_info)
-
-            rgb_color = None
-            if color == Color.RED:
-                rgb_color = self.red
-            elif color == Color.GREEN:
-                rgb_color = self.green
-            elif color == Color.BLUE:
-                rgb_color = self.blue
-            elif color == Color.YELLOW:
-                rgb_color = self.yellow
-            elif color == Color.ORANGE:
-                rgb_color = self.orange
-            else:
+            combined_mask[mask > 0] = color.value
+            overlap_count += (mask > 0).astype(np.uint8)
+            rgb_color = Color.to_rgb(color)
+            if rgb_color is None:
                 self.logger.warning(
                     f"Unknown color '{color}' for annotation.")
                 rgb_color = (0, 0, 0)
-            segmentations[mask > 0] = rgb_color
+            segmentations[(combined_mask == color.value) & (overlap_count >= 1)] = rgb_color
 
-            overlap_count += (mask > 0).astype(np.uint8)
+        # 2. Erode and dilate the combined mask to combine attached blocks of different colors
+        binary_mask = (combined_mask > 0).astype(np.uint8)
+        kernel = np.ones((10,10), np.uint8)
+        binary_mask = cv2.morphologyEx(binary_mask, cv2.MORPH_CLOSE, kernel)
+
+        # 3. Run contour detection on the combined mask, determining connections and colors of 
+        # all blocks in one pass
+        contours = self._get_contours(binary_mask)
+        for contour in contours:
+            new_contour_infos = self._process_contour(contour, binary_mask)
+            for contour_info in new_contour_infos:
+                if contour_info is not None:
+                    # Average the value around the center to determine the color
+                    u, v = contour_info.center_uv
+                    neighborhood = combined_mask[max(0, v-5):v+5, max(0, u-5):u+5]
+                    valid_pixels = neighborhood[neighborhood > 0]
+                    if len(valid_pixels) > 0:
+                        avg_color = round(np.mean(valid_pixels))
+                    else:
+                        avg_color = 0
+                    if avg_color not in Color:
+                        self.logger.warning(
+                            f"Unknown color value '{avg_color}' for annotation.")
+                        continue
+                    contour_info.color = Color(avg_color)
+                    contour_infos.append(contour_info)
 
         segmentations[overlap_count > 1] = self.white
         h, w = segmentations.shape[:2]
@@ -293,11 +350,430 @@ class Detector:
             segmentations,
             f'DETECTOR/SEGMENTATIONS ({w}x{h})', (10, 60),
             cv2.FONT_HERSHEY_SIMPLEX, 2, (255, 255, 255), 4,
-            cv2.LINE_AA)
+            cv2.LINE_AA
+        )
 
         self.curr_frame_idx += 1
 
-        return frame, contour_infos, segmentations
+        return contour_infos, segmentations
+    
+    # def perceive_from_image(self, frame: arr, frame_hsv: arr) -> tuple[arr, list[ContourInfo], arr]:
+    #     """Run the full detection pipeline on a single camera frame.
+
+    #     Processes the frame through color filtering, contour extraction,
+    #     shape classification, and builds a per-color segmentation overlay.
+
+    #     Arguments
+    #     ---------
+    #     frame : arr
+    #         RGB image from the camera.
+    #     frame_hsv : arr
+    #         HSV image from the camera.
+
+    #     Returns
+    #     -------
+    #     tuple[list[ContourInfo], arr]
+    #         (contour_infos, segmentation_overlay).
+    #     """
+    #     segmentations = np.zeros(frame.shape, dtype=np.uint8)
+
+    #     calibrated = self.mapper.ensure_valid_mapping(frame)
+    #     if not calibrated:
+    #         self.logger.warning(
+    #             "Mapper not calibrated yet. Cannot perceive objects.")
+    #         return [], segmentations
+
+    #     contour_infos = []
+    #     overlap_count = np.zeros(frame.shape[:2], dtype=np.uint8)
+    #     for color in self.hsv_limits.keys():
+    #         mask = self.filter_color(frame_hsv, color)
+    #         contours = self._get_contours(mask)
+
+    #         rgb_color = None
+    #         if color == Color.RED:
+    #             rgb_color = self.red
+    #         elif color == Color.GREEN:
+    #             rgb_color = self.green
+    #         elif color == Color.BLUE:
+    #             rgb_color = self.blue
+    #         elif color == Color.YELLOW:
+    #             rgb_color = self.yellow
+    #         elif color == Color.ORANGE:
+    #             rgb_color = self.orange
+    #         else:
+    #             self.logger.warning(
+    #                 f"Unknown color '{color}' for annotation.")
+    #             rgb_color = (0, 0, 0)
+    #         segmentations[mask > 0] = rgb_color
+
+    #         overlap_count += (mask > 0).astype(np.uint8)
+
+    #         for contour in contours:
+    #             new_contour_infos = self._process_contour(contour, mask)
+    #             for contour_info in new_contour_infos:
+    #                 if contour_info is not None:
+    #                     contour_info.color = color
+    #                     contour_infos.append(contour_info)
+
+    #     segmentations[overlap_count > 1] = self.white
+    #     h, w = segmentations.shape[:2]
+    #     cv2.putText(
+    #         segmentations,
+    #         f'DETECTOR/SEGMENTATIONS ({w}x{h})', (10, 60),
+    #         cv2.FONT_HERSHEY_SIMPLEX, 2, (255, 255, 255), 4,
+    #         cv2.LINE_AA)
+
+    #     self.curr_frame_idx += 1
+
+    #     return contour_infos, segmentations
+    
+    def perceive_from_worldmap_old(self, world_map) -> list[tuple[int, list[ContourInfo]]]:
+        """Detect blocks from the 3D voxel store layer by layer.
+
+        Scans height levels starting at level 1 (z = BLOCK_SIZE),
+        incrementing until a layer returns fewer than MIN_VOXELS or
+        MAX_LEVELS is reached. At each level, projects occupied voxels
+        into a 2D grid image, classifies colors by closest-hue matching,
+        applies morphological cleanup, and runs the contour pipeline.
+
+        Arguments
+        ---------
+        world_map
+            WorldMap instance to query voxels from.
+
+        Returns
+        -------
+        list[tuple[int, list[ContourInfo]]]
+            (level, contour_infos) pairs for each occupied level.
+        """
+        cfg = world_map.config
+        resolution = cfg.voxel_resolution
+
+        # Workspace AABB from config
+        bx = cfg.workspace_base_xy
+        r = cfg.workspace_outer_radius
+        bounds_min = np.array([bx[0] - r, bx[1] - r, cfg.workspace_z_min])
+        bounds_max = np.array([bx[0] + r, bx[1] + r, cfg.workspace_z_max])
+
+        # Grid dimensions in pixels (XY only)
+        grid_w = int(np.ceil((bounds_max[0] - bounds_min[0]) / resolution))
+        grid_h = int(np.ceil((bounds_max[1] - bounds_min[1]) / resolution))
+
+        voxel_mapper = VoxelGridMapper(resolution / WORLDMAP_MASK_SCALE, bounds_min)
+
+        # Reference hue per color (midpoint of HSV H range)
+        ref_colors = list(WORLDMAP_COLOR_HUES.keys())
+        ref_hue_vals = np.array([WORLDMAP_COLOR_HUES[c] for c in ref_colors], dtype=np.float32)
+        
+        # Swap mapper for voxel-grid coordinate mapping
+        original_mapper = self.mapper
+        all_level_results = []
+        level_segmentations = []
+
+        try:
+            self.mapper = voxel_mapper
+
+            for level in range(1, WORLDMAP_CONTOUR_MAX_LEVELS + 1):
+                z_center = level * BLOCK_SIZE
+                z_min = z_center - BLOCK_SIZE / 1.5
+                z_max = z_center + BLOCK_SIZE / 1.5
+
+                result = world_map.query_region(
+                    xy_center=cfg.workspace_base_xy,
+                    radius=cfg.workspace_outer_radius,
+                    z_min=z_min,
+                    z_max=z_max,
+                )
+                
+                self.logger.info(f"Layer {level}: Queried {len(result['keys'])} voxels between z={z_min:.3f}m and z={z_max:.3f}m")
+
+                keys = result['keys']       # Nx3 int32 voxel indices
+                colors = result['colors']   # Nx3 float32 RGB [0,1]
+
+                if len(keys) < WORLDMAP_CONTOUR_MIN_VOXELS:
+                    continue
+
+                # Convert voxel RGB to HSV hue (OpenCV 0-179 scale)
+                rgb_uint8 = (np.clip(colors, 0, 1) * 255).astype(np.uint8)
+                hsv_img = cv2.cvtColor(rgb_uint8.reshape(-1, 1, 3), cv2.COLOR_RGB2HSV)
+                voxel_hues = hsv_img[:, 0, 0].astype(np.float32)
+
+                # Debug histogram of voxel hues for this level
+                # import matplotlib.pyplot as plt
+                # fig_hist, ax_hist = plt.subplots(figsize=(8, 4))
+                # ax_hist.hist(voxel_hues, bins=180, range=(0, 180), edgecolor='black', linewidth=0.3)
+                # for color_name, hue_val in zip(ref_colors, ref_hue_vals):
+                #     ax_hist.axvline(x=hue_val, color='red', linestyle='--', linewidth=1.5,
+                #                     label=f'{color_name.name} ref={hue_val:.1f}')
+                # ax_hist.set_xlabel('Hue (OpenCV 0-179)')
+                # ax_hist.set_ylabel('Frequency')
+                # ax_hist.set_title(f'Level {level} voxel hue distribution (n={len(voxel_hues)})')
+                # ax_hist.legend()
+                # fig_hist.tight_layout()
+                # plt.show()
+
+                # Closest-hue assignment: each voxel -> nearest color
+                # Circular hue distance on 0-179 scale
+                diffs = np.abs(voxel_hues[:, None] - ref_hue_vals[None, :])
+                circ_dists = np.minimum(diffs, 180.0 - diffs)
+                nearest_idx = np.argmin(circ_dists, axis=1)
+                nearest_dist = circ_dists[np.arange(len(voxel_hues)), nearest_idx]
+
+                # Reject voxels too far from any color
+                valid = nearest_dist < WORLDMAP_CONTOUR_HUE_THRESHOLD
+
+                level_contour_infos = []
+                level_seg = np.zeros((grid_h * WORLDMAP_MASK_SCALE, grid_w * WORLDMAP_MASK_SCALE, 3), dtype=np.uint8)
+
+                for ci_idx, color in enumerate(ref_colors):
+                    color_mask_1d = valid & (nearest_idx == ci_idx)
+                    if not np.any(color_mask_1d):
+                        continue
+
+                    # Build 2D binary mask image
+                    mask = np.zeros((grid_h, grid_w), dtype=np.uint8)
+                    matched_keys = keys[color_mask_1d]
+                    ix = np.clip(matched_keys[:, 0], 0, grid_w - 1)
+                    iy = np.clip(matched_keys[:, 1], 0, grid_h - 1)
+                    mask[iy, ix] = 255
+
+                    # Upscale mask so morphological ops don't destroy small contours
+                    mask = cv2.resize(
+                        mask,
+                        (grid_w * WORLDMAP_MASK_SCALE, grid_h * WORLDMAP_MASK_SCALE),
+                        interpolation=cv2.INTER_NEAREST,
+                    )
+
+                    # Morphological open-close-open
+                    iters = WORLDMAP_CONTOUR_ERODE_DILATE_ITERS
+                    mask = cv2.erode(mask, None, iterations=iters)
+                    mask = cv2.dilate(mask, None, iterations=2 * iters)
+                    mask = cv2.erode(mask, None, iterations=iters)
+                    
+                    # import matplotlib.pyplot as plt
+                    # plt.figure(figsize=(6, 6))
+                    # plt.imshow(mask, origin='lower', cmap='gray')
+                    # plt.title(f'Level {level} {color.name} mask (n={np.sum(color_mask_1d)})')
+                    # plt.axis('off')
+                    # plt.show()
+
+                    # Color the segmentation overlay
+                    COLOR_RGB = {
+                        Color.RED: (255, 0, 0), Color.GREEN: (0, 255, 0),
+                        Color.BLUE: (0, 0, 255), Color.YELLOW: (255, 255, 0),
+                        Color.ORANGE: (255, 165, 0),
+                    }
+                    rgb = COLOR_RGB.get(color, (128, 128, 128))
+                    level_seg[mask > 0] = rgb
+
+                    contours = self._get_contours(mask, apply_erode_dilate=False)
+
+                    for contour in contours:
+                        cell_px = int(round(BLOCK_SIZE / (resolution / WORLDMAP_MASK_SCALE)))
+                        # new_infos = self._process_contour_worldmap(contour, mask, cell_px)
+                        new_infos = self._process_contour(contour, mask, cell_px, layer=level)
+                        for ci in new_infos:
+                            if ci is not None:
+                                ci.color = color
+                                ci.z_level = level
+                                ci.center_z = z_center - BLOCK_SIZE / 2
+                                level_contour_infos.append(ci)
+
+                if level_contour_infos:
+                    all_level_results.append((level, level_contour_infos))
+                    level_segmentations.append((level, level_seg))
+
+        finally:
+            self.mapper = original_mapper
+
+        # Debug visualization
+        if level_segmentations:
+            import matplotlib.pyplot as plt
+            n = len(level_segmentations)
+            fig, axes = plt.subplots(1, n, figsize=(6 * n, 6), squeeze=False)
+            for i, (level, seg) in enumerate(level_segmentations):
+                axes[0, i].imshow(seg, origin='lower')
+                axes[0, i].set_title(f'Level {level} (z={level * BLOCK_SIZE:.3f}m)')
+                axes[0, i].axis('off')
+            fig.suptitle('Worldmap Contour Detection', fontsize=14)
+            fig.tight_layout()
+            plt.show()
+
+        return all_level_results
+
+    def perceive_from_worldmap(self, world_map) -> list[tuple[int, list[ContourInfo]]]:
+        """Detect blocks from the 3D voxel store layer by layer.
+
+        Uses a combined-mask approach (like perceive_from_image): builds a
+        single mask with all colors, runs contour detection once on the
+        binary union, then determines each block's color by sampling the
+        combined mask at its center. This correctly detects connections
+        between adjacent blocks of different colors.
+
+        Arguments
+        ---------
+        world_map
+            WorldMap instance to query voxels from.
+
+        Returns
+        -------
+        list[tuple[int, list[ContourInfo]]]
+            (level, contour_infos) pairs for each occupied level.
+        """
+        cfg = world_map.config
+        resolution = cfg.voxel_resolution
+
+        # Workspace AABB from config
+        bx = cfg.workspace_base_xy
+        r = cfg.workspace_outer_radius
+        bounds_min = np.array([bx[0] - r, bx[1] - r, cfg.workspace_z_min])
+        bounds_max = np.array([bx[0] + r, bx[1] + r, cfg.workspace_z_max])
+
+        # Grid dimensions in pixels (XY only)
+        grid_w = int(np.ceil((bounds_max[0] - bounds_min[0]) / resolution))
+        grid_h = int(np.ceil((bounds_max[1] - bounds_min[1]) / resolution))
+
+        scaled_res = resolution / WORLDMAP_MASK_SCALE
+        voxel_mapper = VoxelGridMapper(scaled_res, bounds_min)
+
+        # Reference hue per color (midpoint of HSV H range)
+        ref_colors = list(WORLDMAP_COLOR_HUES.keys())
+        ref_hue_vals = np.array([WORLDMAP_COLOR_HUES[c] for c in ref_colors], dtype=np.float32)
+
+        COLOR_RGB = {
+            Color.RED: (255, 0, 0), Color.GREEN: (0, 255, 0),
+            Color.BLUE: (0, 0, 255), Color.YELLOW: (255, 255, 0),
+            Color.ORANGE: (255, 165, 0),
+        }
+
+        original_mapper = self.mapper
+        all_level_results = []
+        level_segmentations = []
+
+        try:
+            self.mapper = voxel_mapper
+
+            for level in range(1, WORLDMAP_CONTOUR_MAX_LEVELS + 1):
+                z_center = level * BLOCK_SIZE
+                z_min = z_center - BLOCK_SIZE / 2 if level > 1 else z_center - BLOCK_SIZE / 4
+                z_max = z_center + BLOCK_SIZE / 2
+
+                result = world_map.query_region(
+                    xy_center=cfg.workspace_base_xy,
+                    radius=cfg.workspace_outer_radius,
+                    z_min=z_min,
+                    z_max=z_max,
+                )
+                
+                self.logger.info(f"Layer {level}: Queried {len(result['keys'])} voxels between z={z_min:.3f}m and z={z_max:.3f}m")
+
+                keys = result['keys']
+                colors = result['colors']
+
+                if len(keys) < WORLDMAP_CONTOUR_MIN_VOXELS:
+                    continue
+
+                # Convert voxel RGB to HSV hue (OpenCV 0-179 scale)
+                rgb_uint8 = (np.clip(colors, 0, 1) * 255).astype(np.uint8)
+                hsv_img = cv2.cvtColor(rgb_uint8.reshape(-1, 1, 3), cv2.COLOR_RGB2HSV)
+                voxel_hues = hsv_img[:, 0, 0].astype(np.float32)
+
+                # Closest-hue assignment
+                diffs = np.abs(voxel_hues[:, None] - ref_hue_vals[None, :])
+                circ_dists = np.minimum(diffs, 180.0 - diffs)
+                nearest_idx = np.argmin(circ_dists, axis=1)
+                nearest_dist = circ_dists[np.arange(len(voxel_hues)), nearest_idx]
+                valid = nearest_dist < WORLDMAP_CONTOUR_HUE_THRESHOLD
+
+                # Step 2: Build combined mask with Color enum values
+                combined_mask = np.zeros((grid_h, grid_w), dtype=np.uint8)
+                for ci_idx, color in enumerate(ref_colors):
+                    color_mask_1d = valid & (nearest_idx == ci_idx)
+                    if not np.any(color_mask_1d):
+                        continue
+                    matched_keys = keys[color_mask_1d]
+                    ix = np.clip(matched_keys[:, 0], 0, grid_w - 1)
+                    iy = np.clip(matched_keys[:, 1], 0, grid_h - 1)
+                    combined_mask[iy, ix] = color.value
+
+                # Step 3: Morphological close on binary mask at original resolution
+                binary_mask = (combined_mask > 0).astype(np.uint8) * 255
+                iters = WORLDMAP_CONTOUR_ERODE_DILATE_ITERS
+                binary_mask = cv2.erode(binary_mask, None, iterations=iters)
+                binary_mask = cv2.dilate(binary_mask, None, iterations=2 * iters)
+                binary_mask = cv2.erode(binary_mask, None, iterations=iters)
+
+                # Step 4: Upscale for higher-fidelity contour detection
+                scaled_w = grid_w * WORLDMAP_MASK_SCALE
+                scaled_h = grid_h * WORLDMAP_MASK_SCALE
+                binary_mask = cv2.resize(
+                    binary_mask, (scaled_w, scaled_h),
+                    interpolation=cv2.INTER_NEAREST,
+                )
+                combined_mask_scaled = cv2.resize(
+                    combined_mask, (scaled_w, scaled_h),
+                    interpolation=cv2.INTER_NEAREST,
+                )
+
+                # Segmentation overlay
+                level_seg = np.zeros((scaled_h, scaled_w, 3), dtype=np.uint8)
+                for color in ref_colors:
+                    rgb = COLOR_RGB.get(color, (128, 128, 128))
+                    level_seg[combined_mask_scaled == color.value] = rgb
+
+                # Step 5: Contour detection on combined binary mask
+                contours = self._get_contours(binary_mask, apply_erode_dilate=False)
+                cell_px = int(round(BLOCK_SIZE / scaled_res))
+
+                level_contour_infos = []
+                for contour in contours:
+                    new_infos = self._process_contour(contour, binary_mask, cell_px, layer=level)
+                    for ci in new_infos:
+                        if ci is None:
+                            continue
+                        # Step 6: Determine color by sampling combined mask
+                        u, v = ci.center_uv
+                        r_nb = 5 * WORLDMAP_MASK_SCALE
+                        neighborhood = combined_mask_scaled[
+                            max(0, v - r_nb):v + r_nb,
+                            max(0, u - r_nb):u + r_nb,
+                        ]
+                        valid_pixels = neighborhood[neighborhood > 0]
+                        if len(valid_pixels) == 0:
+                            continue
+                        avg_color = round(np.mean(valid_pixels))
+                        if avg_color not in Color:
+                            self.logger.warning(
+                                f"Unknown color value '{avg_color}' at center ({u},{v}).")
+                            continue
+                        ci.color = Color(avg_color)
+                        ci.z_level = level
+                        ci.center_z = z_center - BLOCK_SIZE / 2
+                        level_contour_infos.append(ci)
+
+                if level_contour_infos:
+                    all_level_results.append((level, level_contour_infos))
+                    level_segmentations.append((level, level_seg))
+
+        finally:
+            self.mapper = original_mapper
+
+        # Debug visualization
+        if level_segmentations:
+            import matplotlib.pyplot as plt
+            n = len(level_segmentations)
+            fig, axes = plt.subplots(1, n, figsize=(6 * n, 6), squeeze=False)
+            for i, (level, seg) in enumerate(level_segmentations):
+                axes[0, i].imshow(seg, origin='lower')
+                axes[0, i].set_title(f'Level {level} (z={level * BLOCK_SIZE:.3f}m)')
+                axes[0, i].axis('off')
+            fig.suptitle('Worldmap Contour Detection (combined)', fontsize=14)
+            fig.tight_layout()
+            plt.show()
+        
+        self.logger.info(f"Detected contours in {len(all_level_results)} levels of the world map.")
+
+        return all_level_results
 
     def init_depth_anything_model(
         self,
@@ -414,16 +890,16 @@ class Detector:
             radius = contour_info.radius
             center_xy = contour_info.center_xy
 
-            cv2.circle(
-                frame, (ur, vr), int(radius), self.yellow, 2)
-            cv2.circle(frame, (ur, vr), 3, self.red, -1)
+            # cv2.circle(
+            #     frame, (ur, vr), int(radius), self.yellow, 2)
+            cv2.circle(frame, (ur, vr), 3, self.blue, -1)
 
-            cv2.putText(
-                frame,
-                f"({center_xy[0]:.2f}, {center_xy[1]:.2f})",
-                (ur - 60, vr - 20),
-                cv2.FONT_HERSHEY_SIMPLEX, 1.2,
-                (255, 0, 0), 3, cv2.LINE_AA)
+            # cv2.putText(
+            #     frame,
+            #     f"({center_xy[0]:.2f}, {center_xy[1]:.2f})",
+            #     (ur - 60, vr - 20),
+            #     cv2.FONT_HERSHEY_SIMPLEX, 1.2,
+            #     (255, 0, 0), 3, cv2.LINE_AA)
 
         elif contour_info.is_rectangle:
             (ur, vr) = contour_info.center_uv
@@ -450,26 +926,35 @@ class Detector:
             (ur, vr) = contour_info.center_uv
             corner_uvs = contour_info.corner_uvs
             center_xy = contour_info.center_xy
-
-            for i in range(len(corner_uvs)):
-                u1, v1 = corner_uvs[i]
+            corner_conns_px = contour_info.corner_conns_px
+            
+            # Edges
+            for i, (u1, v1) in enumerate(corner_uvs):
                 u2, v2 = corner_uvs[(i+1) % len(corner_uvs)]
-                cv2.line(
-                    frame, (u1, v1), (u2, v2), self.yellow, 2)
-            cv2.circle(frame, (ur, vr), 3, self.red, -1)
+                cv2.line(frame, (u1, v1), (u2, v2), self.yellow, 2)
+            # Connections
+            for (u, v) in corner_conns_px:
+                cv2.circle(frame, (u, v), 3, self.red, -1)
+            # Center
+            cv2.circle(frame, (ur, vr), 3, self.yellow, -1)
 
             angle_deg = np.degrees(contour_info.angle)
+            # cv2.putText(
+            #     frame,
+            #     f"({center_xy[0]:.2f}, {center_xy[1]:.2f}),"
+            #     f" {angle_deg:.1f} deg",
+            #     (ur - 60, vr - 20),
+            #     cv2.FONT_HERSHEY_SIMPLEX, 1.2,
+            #     (255, 0, 0), 3, cv2.LINE_AA)
             cv2.putText(
                 frame,
-                f"({center_xy[0]:.2f}, {center_xy[1]:.2f}),"
-                f" {angle_deg:.1f} deg",
-                (ur - 60, vr - 20),
+                f"{angle_deg:.1f} deg",
+                (ur - 20, vr - 20),
                 cv2.FONT_HERSHEY_SIMPLEX, 1.2,
                 (255, 0, 0), 3, cv2.LINE_AA)
 
         else:
-            self.logger.warning(
-                "Contour is neither circle nor rectangle?")
+            self.logger.warning("Contour is neither circle nor rectangle?")
 
     # ── Color Filtering ───────────────────────────────────────────
 
@@ -524,7 +1009,7 @@ class Detector:
 
     # ── Contour Extraction ────────────────────────────────────────
 
-    def _get_contours(self, binary: arr) -> list[arr]:
+    def _get_contours(self, binary: arr, apply_erode_dilate: bool = True) -> list[arr]:
         """Extract external contours from a binary mask.
 
         Arguments
@@ -537,10 +1022,11 @@ class Detector:
         list[arr]
             List of OpenCV contour arrays.
         """
-        # iters = self.erode_dilate_iterations
-        # binary = cv2.erode( binary, None, iterations=iters)
-        # binary = cv2.dilate(binary, None, iterations=2*iters)
-        # binary = cv2.erode( binary, None, iterations=iters)
+        if apply_erode_dilate:
+            iters = self.erode_dilate_iterations
+            binary = cv2.erode( binary, None, iterations=iters)
+            binary = cv2.dilate(binary, None, iterations=2*iters)
+            binary = cv2.erode( binary, None, iterations=iters)
 
         (contours, hierarchy) = cv2.findContours(
             binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -549,237 +1035,609 @@ class Detector:
 
     # ── Shape Classification ──────────────────────────────────────
 
-    def _process_contour(self, contour: arr) -> ContourInfo | None:
-        """Classify a single contour as circle, rectangle, or square.
+    def _get_contour_angle(self, corners: list[tuple]) -> float:
+        """Compute the orientation angle of a contour given its corner coordinates.
 
-        Uses nested classifier functions that compare geometric
-        properties (area ratios, aspect ratios) against configured
-        tolerances.  Currently only the square classifier is active.
+        Arguments
+        ---------
+        corners : list[tuple]
+            World/pixel coordinates of the contour corners.
+
+        Returns
+        -------
+        float
+            Orientation angle in radians, where 0 means aligned with the x-axis.
+        """
+        bottom_corner_index = np.argmin([c[1] for c in corners])
+        bottom_corner = corners[bottom_corner_index]
+
+        remaining_corners = [
+            c for i, c in enumerate(corners)
+            if i != bottom_corner_index]
+        right_corner_index = np.argmax(
+            [c[0] for c in remaining_corners])
+        right_corner = remaining_corners[right_corner_index]
+
+        delta_x = right_corner[0] - bottom_corner[0]
+        delta_y = right_corner[1] - bottom_corner[1]
+        angle = np.arctan2(delta_y, delta_x)
+
+        if angle > np.pi / 2:
+            angle -= np.pi / 2
+        elif angle < 0:
+            angle += np.pi / 2
+        return angle
+
+    def _angle_to_quaternion(
+        self, angle: float
+    ) -> tuple[float, float, float, float]:
+        """Convert a 2D orientation angle to a Z-axis quaternion (x, y, z, w)."""
+        half = angle / 2.0
+        return (0.0, 0.0, np.sin(half), np.cos(half))
+
+    def _get_dominant_edge_angle(self, contour: arr) -> float:
+        """Compute the dominant edge direction of a contour.
+
+        Extracts edge vectors between consecutive contour points,
+        maps their angles to [0, pi/2) (exploiting 90-degree symmetry
+        of square blocks), and returns the length-weighted circular
+        mean angle.
 
         Arguments
         ---------
         contour : arr
-            Single OpenCV contour array.
+            OpenCV contour array (Nx1x2).
 
         Returns
         -------
-        ContourInfo or None
-            Classified shape info, or *None* if unrecognised.
+        float
+            Dominant edge angle in radians, in [0, pi/2).
         """
-        def is_contour_circle(
-            contour: arr, tolerance
-        ) -> tuple[bool, CircleContourInfo]:
-            """Test whether contour is circular via area ratio."""
-            ((ur, vr), radius) = cv2.minEnclosingCircle(contour)
-            ur = int(ur)
-            vr = int(vr)
-            radius = int(radius)
+        # Simplify staircase contour into polygon with actual edge directions
+        epsilon = max(2.0, 0.02 * cv2.arcLength(contour, True))
+        contour = cv2.approxPolyDP(contour, epsilon, True)
 
-            theoretical_area = np.pi * (radius ** 2)
-            actual_area = cv2.contourArea(contour)
-            is_circle = (
-                abs(theoretical_area - actual_area)
-                / theoretical_area < tolerance)
+        pts = contour.reshape(-1, 2).astype(np.float64)
+        edges = np.diff(pts, axis=0, append=pts[:1]) # wrap around
+        lengths = np.linalg.norm(edges, axis=1)
 
-            if not is_circle:
-                return is_circle, None
+        # Filter out degenerate edges
+        valid = lengths > 1e-6
+        edges = edges[valid]
+        lengths = lengths[valid]
 
-            center_xy = self.mapper.pixel2world(ur, vr)
-            circle_contour_info = CircleContourInfo(
-                t=self.get_t(),
-                frame_idx=self.curr_frame_idx,
-                is_circle=True,
-                center_uv=(ur, vr),
-                radius=radius,
-                center_xy=center_xy
-            )
+        if len(edges) == 0:
+            return 0.0
 
-            return is_circle, circle_contour_info
+        # Edge angles mapped to [0, pi/2) via 4x frequency trick
+        # (0, pi/2, pi, 3pi/2 all map to the same value)
+        angles = np.arctan2(edges[:, 1], edges[:, 0])
+        mapped = angles * 4.0
+        wx = np.sum(lengths * np.cos(mapped))
+        wy = np.sum(lengths * np.sin(mapped))
+        mean_mapped = np.arctan2(wy, wx)
+        dominant = (mean_mapped / 4.0) % (np.pi / 2.0)
 
-        def is_contour_rectangle(
-            contour: arr, tolerance: float
-        ) -> tuple[bool, RectangleContourInfo]:
-            """Test whether contour is rectangular via area ratio.
+        return dominant
 
-            Computes the long-edge orientation angle and converts to
-            a Z-axis quaternion for the brain's coordinate system.
-            """
-            rect = cv2.minAreaRect(contour)
-            (ur, vr), (width, length), angle = rect
-            corners = cv2.boxPoints(rect)
+    def _edge_aligned_min_area_rect(self, contour: arr):
+        """Compute a bounding rectangle aligned to the contour's dominant edge direction.
 
-            # Rectangularity: ratio of enclosing circle to rect area
-            ((cu, cv), radius) = cv2.minEnclosingCircle(contour)
-            circle_area = np.pi * (radius ** 2)
-            rectangle_area = width * length
-            is_rectangle = (
-                abs(circle_area - rectangle_area)
-                / rectangle_area > (1 - tolerance))
+        Unlike cv2.minAreaRect (which minimizes area regardless of edge
+        directions), this aligns the rectangle to the dominant edge angle
+        of the contour.
 
-            if not is_rectangle:
-                return is_rectangle, None
+        Arguments
+        ---------
+        contour : arr
+            OpenCV contour array (Nx1x2).
 
-            corner_uvs = [
-                (int(c[0]), int(c[1])) for c in corners]
-            corner_xys = [
-                self.mapper.pixel2world(c[0], c[1])
-                for c in corners]
-            center_xy = self.mapper.pixel2world(
-                int(ur), int(vr))
+        Returns
+        -------
+        tuple
+            ((center_x, center_y), (width, height), angle_degrees)
+        """
+        theta = self._get_dominant_edge_angle(contour)
 
-            bottom_corner_index = np.argmin(
-                [c[1] for c in corner_xys])
-            bottom_corner = corner_xys[bottom_corner_index]
+        # Rotate contour points by -theta so block edges become axis-aligned
+        pts = contour.reshape(-1, 2).astype(np.float64)
+        cos_t = np.cos(-theta)
+        sin_t = np.sin(-theta)
+        rot_pts = np.column_stack([
+            pts[:, 0] * cos_t - pts[:, 1] * sin_t,
+            pts[:, 0] * sin_t + pts[:, 1] * cos_t,
+        ])
 
-            dists = []
-            for i, c in enumerate(corner_xys):
-                if i != bottom_corner_index:
-                    dist = np.sqrt(
-                        (c[0] - bottom_corner[0])**2
-                        + (c[1] - bottom_corner[1])**2)
-                    dists.append(dist)
-                else:
-                    dists.append(0)
+        # Axis-aligned bounding box in rotated space
+        x_min, y_min = rot_pts.min(axis=0)
+        x_max, y_max = rot_pts.max(axis=0)
+        w = x_max - x_min
+        h = y_max - y_min
 
-            # 2nd largest distance = long edge corner
-            long_edge_index = np.argsort(dists)[2]
+        # Center in rotated space, then rotate back
+        cx_rot = (x_min + x_max) / 2.0
+        cy_rot = (y_min + y_max) / 2.0
+        cos_t_fwd = np.cos(theta)
+        sin_t_fwd = np.sin(theta)
+        cx = cx_rot * cos_t_fwd - cy_rot * sin_t_fwd
+        cy = cx_rot * sin_t_fwd + cy_rot * cos_t_fwd
 
-            delta_x = (corner_xys[long_edge_index][0]
-                       - bottom_corner[0])
-            delta_y = (corner_xys[long_edge_index][1]
-                       - bottom_corner[1])
-            angle = np.arctan2(delta_y, delta_x)
-            if angle > np.pi / 2:
-                angle -= np.pi
+        return ((cx, cy), (w, h), np.degrees(theta))
 
-            half_angle = angle / 2.0
-            qx = 0.0
-            qy = 0.0
-            qz = np.sin(half_angle)
-            qw = np.cos(half_angle)
-            quaternion = (qx, qy, qz, qw)
+    def _check_rectangularity(
+        self, contour: arr, tolerance: float
+    ) -> dict | None:
+        """Check if a contour is rectangular and return its geometry.
 
-            rectangle_contour_info = RectangleContourInfo(
-                t=self.get_t(),
-                frame_idx=self.curr_frame_idx,
-                is_rectangle=True,
-                center_uv=(int(ur), int(vr)),
-                center_xy=center_xy,
-                length=length,
-                width=width,
-                corner_uvs=corner_uvs,
-                corner_xys=corner_xys,
-                angle=angle,
-                quaternion=quaternion
-            )
+        Compares the enclosing-circle area to the min-area-rectangle
+        area.  Returns a geometry dict or None if not rectangular.
+        """
+        rect = self._edge_aligned_min_area_rect(contour)
+        # rect = cv2.minAreaRect(contour)
+        (ur, vr), (width_px, length_px), _ = rect
+        corners = cv2.boxPoints(rect)
 
-            return is_rectangle, rectangle_contour_info
+        (_, radius) = cv2.minEnclosingCircle(contour)
+        circle_area = np.pi * (radius ** 2)
+        rect_area = width_px * length_px
+        if rect_area == 0:
+            return None
+        if abs(circle_area - rect_area) / rect_area <= (1 - tolerance):
+            return None
 
-        def is_contour_square(
-            contour: arr, tolerance: float
-        ) -> tuple[bool, RectangleContourInfo]:
-            """Test whether contour is a square block.
+        corner_uvs = [
+            (int(c[0]), int(c[1])) for c in corners]
+        corner_xys = [
+            self.mapper.pixel2world(c[0], c[1]) for c in corners]
+        center_xy = self.mapper.pixel2world(int(ur), int(vr))
 
-            Similar to rectangle test but also checks aspect ratio
-            proximity to 1.0 and applies a minimum side-length gate.
-            """
-            rect = cv2.minAreaRect(contour)
-            (ur, vr), (width, length), angle = rect
-            corners = cv2.boxPoints(rect)
+        return dict(
+            center_uv=(int(ur), int(vr)),
+            width_px=width_px,
+            length_px=length_px,
+            corner_uvs=corner_uvs,
+            corner_xys=corner_xys,
+            center_xy=center_xy,
+        )
 
-            ((cu, cv), radius) = cv2.minEnclosingCircle(contour)
-            circle_area = np.pi * (radius ** 2)
-            rectangle_area = width * length
-            is_rectangle = (
-                abs(circle_area - rectangle_area)
-                / rectangle_area > (1 - tolerance))
+    def _classify_rectangle(
+        self, contour: arr
+    ) -> tuple[bool, RectangleContourInfo | None]:
+        """Classify contour as a rectangle and build its ContourInfo."""
+        geom = self._check_rectangularity(contour, self.rectangle_contour_tolerance)
+        if geom is None:
+            return False, None
 
-            if not is_rectangle:
-                return is_rectangle, None
+        corner_xys = geom['corner_xys']
+        length_m = np.sqrt(
+              (corner_xys[0][0] - corner_xys[1][0])**2
+            + (corner_xys[0][1] - corner_xys[1][1])**2
+        )
+        width_m = np.sqrt(
+              (corner_xys[1][0] - corner_xys[2][0])**2
+            + (corner_xys[1][1] - corner_xys[2][1])**2
+        )
 
-            corner_uvs = [
-                (int(c[0]), int(c[1])) for c in corners]
-            corner_xys = [
-                self.mapper.pixel2world(c[0], c[1])
-                for c in corners]
-            center_xy = self.mapper.pixel2world(
-                int(ur), int(vr))
+        angle = self._get_contour_angle(corner_xys)
+        angle_px = np.pi/2 - self._get_contour_angle(geom['corner_uvs'])
 
-            bottom_corner_index = np.argmin(
-                [c[1] for c in corner_xys])
-            bottom_corner = corner_xys[bottom_corner_index]
+        return True, RectangleContourInfo(
+            t=self.get_t(),
+            frame_idx=self.curr_frame_idx,
+            is_rectangle=True,
+            center_uv=geom['center_uv'],
+            center_xy=geom['center_xy'],
+            length_px=geom['length_px'],
+            width_px=geom['width_px'],
+            length_m=length_m,
+            width_m=width_m,
+            corner_uvs=geom['corner_uvs'],
+            corner_xys=corner_xys,
+            angle=angle,
+            angle_px=angle_px,
+            quaternion=self._angle_to_quaternion(angle),
+        )
 
-            remaining_corners = [
-                c for i, c in enumerate(corner_xys)
-                if i != bottom_corner_index]
-            right_corner_index = np.argmax(
-                [c[0] for c in remaining_corners])
-            right_corner = remaining_corners[right_corner_index]
+    def _classify_block(
+        self, contour: arr
+    ) -> tuple[bool, SquareContourInfo | None]:
+        """Classify contour as a single square block.
 
-            delta_x = right_corner[0] - bottom_corner[0]
-            delta_y = right_corner[1] - bottom_corner[1]
-            angle = np.arctan2(delta_y, delta_x)
+        Checks rectangularity, world-space side-length range, and
+        pixel-space aspect ratio.
+        """
+        geom = self._check_rectangularity(
+            contour, self.square_contour_tolerance
+        )
+        if geom is None:
+            return False, None
 
-            side_length = np.sqrt(
-                (right_corner[0] - bottom_corner[0])**2
-                + (right_corner[1] - bottom_corner[1])**2)
-            if side_length < self.square_length_threshold:
-                # self.logger.info(f"is_square_contour: side length {side_length:.3f} below threshold {self.square_length_threshold}, not a square")
-                return False, None
+        corner_xys = geom['corner_xys']
+        side_lengths = [
+            np.sqrt(
+                (corner_xys[i][0] - corner_xys[(i + 1) % 4][0])**2
+                + (corner_xys[i][1] - corner_xys[(i + 1) % 4][1])**2)
+            for i in range(4)
+        ]
+        min_side = min(side_lengths)
+        max_side = max(side_lengths)
+        min_allowed, max_allowed = self.square_length_range
 
-            if angle > np.pi / 2:
-                angle -= np.pi / 2
-            elif angle < 0:
-                angle += np.pi / 2
+        if min_side < min_allowed or max_side > max_allowed:
+            return False, None
+        if max_side / min_side > self.aspect_ratio_threshold:
+            return False, None
 
-            half_angle = angle / 2.0
-            qx = 0.0
-            qy = 0.0
-            qz = np.sin(half_angle)
-            qw = np.cos(half_angle)
-            quaternion = (qx, qy, qz, qw)
+        width_px = geom['width_px']
+        length_px = geom['length_px']
+        aspect_ratio = max(width_px, length_px) / min(width_px, length_px)
+        if abs(aspect_ratio - 1) >= self.square_contour_tolerance:
+            return False, None
 
-            square_contour_info = SquareContourInfo(
-                t=self.get_t(),
-                frame_idx=self.curr_frame_idx,
-                is_square=True,
-                center_uv=(int(ur), int(vr)),
-                center_xy=center_xy,
-                size=length,
-                corner_uvs=corner_uvs,
-                corner_xys=corner_xys,
-                angle=angle,
-                quaternion=quaternion
-            )
+        angle = self._get_contour_angle(corner_xys)
 
-            aspect_ratio = (
-                max(width, length) / min(width, length))
-            if abs(aspect_ratio - 1) < tolerance:
-                return True, square_contour_info
-            else:
-                # self.logger.info(f"is_square_contour: aspect ratio {aspect_ratio:.3f} not close enough to 1, not a square")
-                return False, None
+        return True, SquareContourInfo(
+            t=self.get_t(),
+            frame_idx=self.curr_frame_idx,
+            is_square=True,
+            center_uv=geom['center_uv'],
+            center_xy=geom['center_xy'],
+            size_px=length_px,
+            corner_uvs=geom['corner_uvs'],
+            corner_xys=corner_xys,
+            angle=angle,
+            quaternion=self._angle_to_quaternion(angle),
+        )
 
-        # is_circle, circle_contour_info = is_contour_circle(contour, self.circle_contour_tolerance)
-        is_circle = False  # Only detecting blocks
+    def _split_rectangle_into_blocks(
+        self, rect_info: RectangleContourInfo, mask: arr,
+        cell_size_approx: int = 43, layer: int = 1,
+    ) -> list[SquareContourInfo]:
+        """Split a larger rectangle into individual block cells.
 
-        # is_rectangle, rectangle_contour_info = is_contour_rectangle(contour, self.rectangle_contour_tolerance)
-        is_rectangle = False
+        Overlays a grid aligned to the rectangle's orientation and
+        checks each cell's mask fill ratio to find blocks.
+        """
+        corners_by_v = sorted(rect_info.corner_uvs, key=lambda c: c[1])
+        top_corners = corners_by_v[2:]
+        bottom_corners = corners_by_v[:2]
+        top_left = np.array(min(top_corners, key=lambda c: c[0]))
+        top_right = np.array(max(top_corners, key=lambda c: c[0]))
+        bottom_left = np.array(min(bottom_corners, key=lambda c: c[0]))
+        bottom_right = np.array(max(bottom_corners, key=lambda c: c[0]))
 
-        is_square, square_contour_info = is_contour_square(
-            contour, self.square_contour_tolerance)
-        # is_square = False # Only detecting blocks, not distinguishing squares vs rectangles
+        left_side_len = np.linalg.norm(bottom_left - top_left)
+        top_side_len = np.linalg.norm(top_right - top_left)
 
-        if sum([is_circle, is_rectangle, is_square]) > 1:
-            self.logger.warning(
-                "Contour is two of (circle, rectangle, square?")
+        if left_side_len < top_side_len:
+            long_start, long_end = top_left, top_right
+            short_start, short_end = top_left, bottom_left
+            length, width = top_side_len, left_side_len
+        else:
+            long_start, long_end = top_left, bottom_left
+            short_start, short_end = bottom_left, bottom_right
+            length, width = left_side_len, top_side_len
 
-        if is_circle and circle_contour_info is not None:
-            return circle_contour_info
-        elif is_rectangle and rectangle_contour_info is not None:
-            return rectangle_contour_info
-        elif is_square and square_contour_info is not None:
-            return square_contour_info
+        angle = rect_info.angle_px
+        n_long = round(length / cell_size_approx)
+        n_short = round(width / cell_size_approx)
+        if n_long == 0 or n_short == 0:
+            return []
+        cell_size = (length / n_long + width / n_short) / 2
+
+        long_step = long_end - long_start
+        long_step = long_step / np.linalg.norm(long_step) * cell_size
+        short_step = short_end - short_start
+        short_step = (short_step / np.linalg.norm(short_step) * cell_size)
+
+        # Phase 1: Build occupancy grid
+        grid = np.zeros((n_short, n_long), dtype=np.uint8)
+
+        for i in range(n_short):
+            for j in range(n_long):
+                origin = top_left + long_step * j + short_step * i
+                center_uv = origin + long_step / 2 + short_step / 2
+                theor_square = cv2.boxPoints((
+                    (int(center_uv[0]), int(center_uv[1])),
+                    (cell_size, cell_size),
+                    np.degrees(angle))
+                )
+
+                temp_mask = np.zeros(mask.shape, dtype=np.uint8)
+                cv2.fillPoly(
+                    temp_mask,
+                    [theor_square.astype(np.int32)], 1)
+                actual_area = np.count_nonzero((mask != 0) & (temp_mask == 1))
+                theor_area = cell_size * cell_size
+
+                self.logger.debug(
+                    f"Grid cell ({i}, {j}) at pixel "
+                    f"({int(origin[0])}, {int(origin[1])}): "
+                    f"actual_area={actual_area:.1f}, "
+                    f"theor_area={theor_area:.1f}, "
+                    f"fill_ratio={actual_area / theor_area:.2f}"
+                )
+
+                if actual_area > self.block_fill_ratio * theor_area:
+                    grid[i, j] = 1
+
+        if grid.shape[0] > 1 or grid.shape[1] > 1:
+            self.logger.debug(f"Grid of detected blocks within rectangle:\n{grid}")
+
+        # Phase 2: Create SquareContourInfos with corner connections
+        # Grid-based corners have deterministic ordering:
+        #     c0 -------- c1
+        #     |   (i,j)   |
+        #     c3 -------- c2
+        #
+        # Adjacency -> shared corners:
+        #   (i-1, j): c0, c1   (i+1, j): c2, c3
+        #   (i, j-1): c0, c3   (i, j+1): c1, c2
+        block_infos = []
+        for i in range(n_short):
+            for j in range(n_long):
+                if not grid[i, j]:
+                    continue
+
+                c0 = top_left + long_step * j + short_step * i
+                c1 = top_left + long_step * (j + 1) + short_step * i
+                c2 = (top_left + long_step * (j + 1)
+                      + short_step * (i + 1))
+                c3 = top_left + long_step * j + short_step * (i + 1)
+                corners_px = [c0, c1, c2, c3]
+
+                corner_uvs = [(int(c[0]), int(c[1])) for c in corners_px]
+                corner_xys = [self.mapper.pixel2world(int(c[0]), int(c[1])) for c in corners_px]
+                center_uv = c0 + long_step / 2 + short_step / 2
+                center_uv = (int(center_uv[0]), int(center_uv[1]))
+                center_xy = self.mapper.pixel2world(center_uv[0], center_uv[1])
+
+                conn_idx = []
+                unique_corner_conn_idxs = set()
+                if i > 0 and grid[i - 1, j]:
+                    conn_idx.append((0, 1))
+                    unique_corner_conn_idxs.update([0, 1])
+                if i < n_short - 1 and grid[i + 1, j]:
+                    conn_idx.append((2, 3))
+                    unique_corner_conn_idxs.update([2, 3])
+                if j > 0 and grid[i, j - 1]:
+                    conn_idx.append((0, 3))
+                    unique_corner_conn_idxs.update([0, 3])
+                if j < n_long - 1 and grid[i, j + 1]:
+                    conn_idx.append((1, 2))
+                    unique_corner_conn_idxs.update([1, 2])
+                
+                corner_conns_px = [corner_uvs[k] for k in unique_corner_conn_idxs]
+                    
+                # NOTE: the vertical faces (meaning for z != this block's z) will never be detected as a connection
+                # TODO: implement this if really needed. Prob not needed since even for the world map we won't be able
+                # to see blocks under/above
+                face_conns_xys = [
+                    list(np.mean([corner_xys[k1], corner_xys[k2]], axis=0)) for (k1, k2) in conn_idx
+                ]
+                face_z = layer * BLOCK_SIZE - BLOCK_SIZE / 2
+                face_conns_xyzs = [
+                    (xys[0], xys[1], face_z) for xys in face_conns_xys
+                ]
+
+                block_infos.append(SquareContourInfo(
+                    t=self.get_t(),
+                    frame_idx=self.curr_frame_idx,
+                    is_square=True,
+                    center_uv=center_uv,
+                    center_xy=center_xy,
+                    size_px=cell_size,
+                    corner_uvs=corner_uvs,
+                    corner_xys=corner_xys,
+                    angle=angle,
+                    quaternion=rect_info.quaternion,
+                    corner_conns_px=corner_conns_px,
+                    face_conns_xyzs=face_conns_xyzs
+                ))
+
+        return block_infos
+
+    def _split_rectangle_into_blocks_experiment(
+        self, rect_info: RectangleContourInfo, mask: arr,
+        cell_size_approx: int = 43, contour: arr = None, layer: int = 1,
+    ) -> list[SquareContourInfo]:
+        """Split a multi-block contour into individual block cells.
+
+        Uses the dominant edge direction of the contour (instead of the
+        minAreaRect angle) to orient the grid.  This correctly handles
+        non-rectangular shapes such as plus, L, and T arrangements.
+        
+        NOTE: it seems to perform same as existing method (after new alternative to cv2.minAreaRect). Delete later
+        """
+        if contour is None:
+            return self._split_rectangle_into_blocks_old(
+                rect_info, mask, cell_size_approx)
+
+        # Dominant edge angle from contour
+        theta = self._get_dominant_edge_angle(contour)
+
+        # Rotate contour points by -theta so block edges become axis-aligned
+        pts = contour.reshape(-1, 2).astype(np.float64)
+        cos_t, sin_t = np.cos(-theta), np.sin(-theta)
+        rot_pts = np.column_stack([
+            pts[:, 0] * cos_t - pts[:, 1] * sin_t,
+            pts[:, 0] * sin_t + pts[:, 1] * cos_t,
+        ])
+
+        # Axis-aligned bounding box in rotated space
+        x_min, y_min = rot_pts.min(axis=0)
+        x_max, y_max = rot_pts.max(axis=0)
+        bbox_w = x_max - x_min
+        bbox_h = y_max - y_min
+
+        # Grid dimensions
+        n_long = max(round(max(bbox_w, bbox_h) / cell_size_approx), 1)
+        n_short = max(round(min(bbox_w, bbox_h) / cell_size_approx), 1)
+        if bbox_w >= bbox_h:
+            nx, ny = n_long, n_short
+        else:
+            nx, ny = n_short, n_long
+        cell_w = bbox_w / nx
+        cell_h = bbox_h / ny
+        cell_size = (cell_w + cell_h) / 2.0
+
+        # Step vectors in original (unrotated) pixel space
+        cos_t_fwd, sin_t_fwd = np.cos(theta), np.sin(theta)
+        x_step = np.array([cos_t_fwd, sin_t_fwd]) * cell_w   # along bbox x
+        y_step = np.array([-sin_t_fwd, cos_t_fwd]) * cell_h  # along bbox y
+
+        # Top-left corner in original space (rotate bbox min corner back)
+        top_left = np.array([
+            x_min * cos_t_fwd - y_min * sin_t_fwd,
+            x_min * sin_t_fwd + y_min * cos_t_fwd,
+        ])
+
+        # Determine long/short for consistent ordering
+        if bbox_w >= bbox_h:
+            long_step, short_step = x_step, y_step
+            n_long_actual, n_short_actual = nx, ny
+        else:
+            long_step, short_step = y_step, x_step
+            n_long_actual, n_short_actual = ny, nx
+
+        # Phase 1: Build occupancy grid
+        angle = theta
+        grid = np.zeros((n_short_actual, n_long_actual), dtype=np.uint8)
+
+        for i in range(n_short_actual):
+            for j in range(n_long_actual):
+                origin = top_left + long_step * j + short_step * i
+                center_uv = origin + long_step / 2 + short_step / 2
+                theor_square = cv2.boxPoints((
+                    (int(center_uv[0]), int(center_uv[1])),
+                    (cell_size, cell_size),
+                    np.degrees(angle))
+                )
+
+                temp_mask = np.zeros(mask.shape, dtype=np.uint8)
+                cv2.fillPoly(
+                    temp_mask,
+                    [theor_square.astype(np.int32)], 1)
+                actual_area = np.count_nonzero((mask != 0) & (temp_mask == 1))
+                theor_area = cell_size * cell_size
+
+                self.logger.debug(
+                    f"Grid cell ({i}, {j}) at pixel "
+                    f"({int(origin[0])}, {int(origin[1])}): "
+                    f"actual_area={actual_area:.1f}, "
+                    f"theor_area={theor_area:.1f}, "
+                    f"fill_ratio={actual_area / theor_area:.2f}"
+                )
+
+                if theor_area > 0 and actual_area > self.block_fill_ratio * theor_area:
+                    grid[i, j] = 1
+
+        if grid.shape[0] > 1 or grid.shape[1] > 1:
+            self.logger.debug(f"Grid of detected blocks within rectangle:\n{grid}")
+
+        # Phase 2: Create SquareContourInfos with corner connections
+        #     c0 -------- c1
+        #     |   (i,j)   |
+        #     c3 -------- c2
+        block_infos = []
+        for i in range(n_short_actual):
+            for j in range(n_long_actual):
+                if not grid[i, j]:
+                    continue
+
+                c0 = top_left + long_step * j + short_step * i
+                c1 = top_left + long_step * (j + 1) + short_step * i
+                c2 = (top_left + long_step * (j + 1)
+                      + short_step * (i + 1))
+                c3 = top_left + long_step * j + short_step * (i + 1)
+                corners_px = [c0, c1, c2, c3]
+
+                corner_uvs = [(int(c[0]), int(c[1])) for c in corners_px]
+                corner_xys = [self.mapper.pixel2world(int(c[0]), int(c[1])) for c in corners_px]
+                center_uv = c0 + long_step / 2 + short_step / 2
+                center_uv = (int(center_uv[0]), int(center_uv[1]))
+                center_xy = self.mapper.pixel2world(center_uv[0], center_uv[1])
+
+                conn_idx = []
+                unique_corner_conn_idxs = set()
+                if i > 0 and grid[i - 1, j]:
+                    conn_idx.append((0, 1))
+                    unique_corner_conn_idxs.update([0, 1])
+                if i < n_short_actual - 1 and grid[i + 1, j]:
+                    conn_idx.append((2, 3))
+                    unique_corner_conn_idxs.update([2, 3])
+                if j > 0 and grid[i, j - 1]:
+                    conn_idx.append((0, 3))
+                    unique_corner_conn_idxs.update([0, 3])
+                if j < n_long_actual - 1 and grid[i, j + 1]:
+                    conn_idx.append((1, 2))
+                    unique_corner_conn_idxs.update([1, 2])
+
+                corner_conns_px = [corner_uvs[k] for k in unique_corner_conn_idxs]
+
+                face_conns_xys = [
+                    list(np.mean([corner_xys[k1], corner_xys[k2]], axis=0)) for (k1, k2) in conn_idx
+                ]
+                face_z = layer * BLOCK_SIZE - BLOCK_SIZE / 2
+                face_conns_xyzs = [
+                    (xys[0], xys[1], face_z) for xys in face_conns_xys
+                ]
+
+                block_infos.append(SquareContourInfo(
+                    t=self.get_t(),
+                    frame_idx=self.curr_frame_idx,
+                    is_square=True,
+                    center_uv=center_uv,
+                    center_xy=center_xy,
+                    size_px=cell_size,
+                    corner_uvs=corner_uvs,
+                    corner_xys=corner_xys,
+                    angle=angle,
+                    quaternion=self._angle_to_quaternion(angle),
+                    corner_conns_px=corner_conns_px,
+                    face_conns_xyzs=face_conns_xyzs
+                ))
+
+        return block_infos
+
+    def _process_contour(
+        self, contour: arr, mask: arr, cell_size_approx: int = 43,
+        layer: int = 1,
+    ) -> list[ContourInfo]:
+        """Classify a contour as a single block or split a rectangle into blocks.
+
+        Tries square classification first; if that fails, tries rectangle
+        classification and splits the rectangle into individual block cells
+        using the binary mask for fill-ratio verification.
+
+        Arguments
+        ---------
+        contour : arr
+            OpenCV contour array from cv2.findContours.
+        mask : arr
+            Binary uint8 mask for the current color (used by
+            _split_rectangle_into_blocks for per-cell fill checks).
+        cell_size_approx : int
+            Expected block side length in pixels for grid splitting
+            (default 43 for camera images, ~7 for voxel grid).
+
+        Returns
+        -------
+        list[ContourInfo]
+            Detected SquareContourInfo objects, or empty list if the
+            contour does not match any known shape.
+        """
+        is_square, square_info = self._classify_block(contour)
+        if is_square and square_info is not None:
+            return [square_info]
+
+        is_rect, rect_info = self._classify_rectangle(contour)
+        if is_rect and rect_info is not None:
+            block_infos = self._split_rectangle_into_blocks(rect_info, mask, cell_size_approx, layer)
+            # block_infos = self._split_rectangle_into_blocks_experiment(rect_info, mask, cell_size_approx, contour, layer)
+            return block_infos
+
+        return []
 
     # ── Depth / Grip Helpers ──────────────────────────────────────
 

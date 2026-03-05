@@ -215,16 +215,17 @@
     <child  link="camera_mount"/>
     <!--Above the roll motor. 
     About 45 degrees from ground (45 deg from pointing up -> -0.78 rad). 
-    Note: x-axis must point in direction of camera-->
-    <origin xyz="0.0654 0.07 -0.0572" rpy="0 0 -0.78"/>
+    NOTE: x-axis must point in direction of camera
+    NOTE: although camera angled at 45, offset needed to correct error-->
+    <origin xyz="0.0654 0.07 -0.0572" rpy="0 0 -0.85"/>
   </joint>
 
-  <!--From bottom of hinge to depth camera is ~0.07m-->
+  <!--From bottom of hinge to depth camera is ~0.08m-->
   <link name="camera_mount">
     <visual>
-      <origin xyz="0 0.035 0" rpy="0 0 0"/>
+      <origin xyz="0 0.04 0" rpy="0 0 0"/>
       <geometry>
-        <box size="0.01 0.070 0.025"/>
+        <box size="0.01 0.080 0.025"/>
       </geometry>
       <material name="red"/>
     </visual>
@@ -234,7 +235,7 @@
   <joint name="camera_link" type="fixed">
     <parent link="camera_mount"/>
     <child  link="camera_link"/>
-    <origin xyz="0.025 0.07 0" rpy="0 0 0"/>
+    <origin xyz="0.025 0.08 0" rpy="0 0 0"/>
   </joint>
 
   <link name="camera_link"></link>

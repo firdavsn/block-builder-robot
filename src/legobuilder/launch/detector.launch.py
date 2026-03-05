@@ -19,7 +19,7 @@ from launch_ros.actions                import Node
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 
 from legobuilder.config import EE_DEPTH_SCAN, RECORD_BAG, VISUAL_GRIP_CHECK, TEST_GRIPPER
-from legobuilder.vision.util import get_camera_devices
+from legobuilder.vision.utils import get_camera_devices
 
 FOCUS = 0
 AUTO_FOCUS = False

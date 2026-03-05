@@ -1968,7 +1968,7 @@ class TestKalmanDecayReset:
     NOTE: Multiplicative decay (factor=0.3) on positive log_odds
     never crosses zero.  With confidence_threshold=0.0 the Kalman
     reset cannot fire via decay alone.  We use
-    confidence_threshold=0.5 so that ``0.66 * 0.3 = 0.198 < 0.5``
+    confidence_threshold=0.5 so that 0.66 * 0.3 = 0.198 < 0.5
     triggers the reset.
     """
 

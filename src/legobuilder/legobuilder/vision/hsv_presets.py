@@ -1,0 +1,44 @@
+"""Named HSV threshold presets for different lighting conditions.
+
+Each preset maps Color -> np.ndarray of shape (3, 2) where rows are
+[H, S, V] and columns are [min, max].  Presets are selected at import
+time via the HSV_PRESET key in config.py.
+
+Available Presets
+-----------------
+night
+    Regular overhead camera, dark room, original tuning.
+night_2
+    Regular overhead camera, dark room, re-tuned with wider S/V bands.
+day
+    Regular overhead camera, daytime ambient light.
+depth_camera
+    Intel RealSense D435 end-effector camera.
+"""
+
+import numpy as np
+
+from legobuilder.schemas import Color
+
+HSV_PRESETS: dict[str, dict[Color, np.ndarray]] = {
+    'night': {
+        Color.YELLOW: np.array([[21, 30], [204, 255], [160, 177]]),
+        Color.BLUE:   np.array([[97, 179], [199, 255], [180, 209]]),
+        Color.GREEN:  np.array([[48, 85], [0, 255], [70, 139]]),
+    },
+    'night_2': {
+        Color.YELLOW: np.array([[21, 30], [150, 255], [150, 177]]),
+        Color.BLUE:   np.array([[97, 179], [180, 255], [160, 209]]),
+        Color.GREEN:  np.array([[48, 85], [0, 255], [40, 139]]),
+    },
+    'day': {
+        Color.YELLOW: np.array([[21, 30], [135, 255], [157, 177]]),
+        Color.BLUE:   np.array([[97, 179], [169, 255], [158, 255]]),
+        Color.GREEN:  np.array([[48, 85], [0, 255], [27, 156]]),
+    },
+    'depth_camera': {
+        Color.YELLOW: np.array([[22, 45], [70, 255], [82, 255]]),
+        Color.BLUE:   np.array([[56, 115], [205, 255], [134, 255]]),
+        Color.GREEN:  np.array([[54, 90], [92, 255], [59, 255]]),
+    },
+}

@@ -17,7 +17,7 @@ from rclpy.qos import QoSProfile, DurabilityPolicy
 from std_msgs.msg import String
 from urdf_parser_py.urdf import Robot
 
-from legobuilder.kinematics.transform_utils import *
+from legobuilder.kinematics import transform_utils as tu
 from legobuilder.kinematics.trajectory_utils import goto5
 from legobuilder.config import Q_READY, IK_MAX_ITERATIONS, IK_TOLERANCE, IK_SIM_DT
 
@@ -123,7 +123,7 @@ def _parse_urdf(node, html, baseframe, tipframe):
         if type is JointType.FIXED:
             nlocal = None
         else:
-            nlocal = n_from_URDF_axis(joint.axis)
+            nlocal = tu.n_from_URDF_axis(joint.axis)
             mag = np.sqrt(np.inner(nlocal, nlocal))
             if abs(mag - 1) > 1e-6:
                 _info(node, "WARNING Joint '%s' axis needed normalization" % joint.name)
@@ -131,9 +131,9 @@ def _parse_urdf(node, html, baseframe, tipframe):
 
         if joint.origin is None:
             _info(node, "WARNING Joint '%s' has no <origin>" % joint.name)
-            Tshift = Teye()
+            Tshift = tu.Teye()
         else:
-            Tshift = T_from_URDF_origin(joint.origin)
+            Tshift = tu.T_from_URDF_origin(joint.origin)
 
         chain.insert(0, URDFStep(name=joint.name, type=type, Tshift=Tshift, nlocal=nlocal))
 
@@ -393,25 +393,25 @@ class KinematicChain:
         joint_positions = {}
         joint_transforms = {}
 
-        T = Teye()
+        T = tu.Teye()
 
         for step in self.chain:
             if step.type is JointType.REVOLUTE:
-                T = T @ step.Tshift @ T_from_Rp(Rotn(step.nlocal, q[step.dof]), pzero())
+                T = T @ step.Tshift @ tu.T_from_Rp(tu.Rotn(step.nlocal, q[step.dof]), tu.pzero())
             elif step.type is JointType.LINEAR:
-                T = T @ step.Tshift @ T_from_Rp(Reye(), step.nlocal * q[step.dof])
+                T = T @ step.Tshift @ tu.T_from_Rp(tu.Reye(), step.nlocal * q[step.dof])
             else:
                 T = T @ step.Tshift
 
             if step.type != JointType.FIXED:
                 type_list.append(step.type)
-                p_list.append(p_from_T(T))
-                n_list.append(R_from_T(T) @ step.nlocal)
-                joint_positions[step.name] = p_from_T(T)
+                p_list.append(tu.p_from_T(T))
+                n_list.append(tu.R_from_T(T) @ step.nlocal)
+                joint_positions[step.name] = tu.p_from_T(T)
                 joint_transforms[step.name] = T.copy()
 
-        ptip = p_from_T(T)
-        Rtip = R_from_T(T)
+        ptip = tu.p_from_T(T)
+        Rtip = tu.R_from_T(T)
 
         self.joint_positions = joint_positions
         self.joint_transforms = joint_transforms
@@ -422,11 +422,11 @@ class KinematicChain:
         Jw = np.zeros((3, self.dofs))
         for i in range(self.dofs):
             if type_list[i] is JointType.REVOLUTE:
-                Jv[:, i] = cross(n_list[i], (ptip - p_list[i]))
+                Jv[:, i] = tu.cross(n_list[i], (ptip - p_list[i]))
                 Jw[:, i] = n_list[i]
             elif type_list[i] is JointType.LINEAR:
                 Jv[:, i] = n_list[i]
-                Jw[:, i] = pzero()
+                Jw[:, i] = tu.pzero()
 
         return (ptip, Rtip, Jv, Jw)
 
@@ -614,8 +614,8 @@ class MultipleKinematicChains:
         Jw : np.ndarray
             3xN angular velocity Jacobian (full width).
         """
-        p_curr = pzero()
-        R_curr = Reye()
+        p_curr = tu.pzero()
+        R_curr = tu.Reye()
         Jv_curr = np.zeros((3, self.n_joints))
         Jw_curr = np.zeros((3, self.n_joints))
 

@@ -6,7 +6,6 @@ the pipeline fully decoupled from the ROS node layer.
 """
 
 from collections import defaultdict
-from math import pi
 from typing import Callable, Optional
 
 import numpy as np
@@ -24,12 +23,10 @@ from legobuilder.config import (
     DURATION,
     COLLISION_WAIT_DURATION,
     PILE_X_MIN,
-    QUEUE_MOVEMENT_THRESHOLD,
     ARM_OCCLUSION_RADII,
-    BASE_MOTOR_POS,
     GRIP_FAILURE_RECOVERY,
-    DIAGONAL_GRIP_MAX_RETRIES,
     VISUAL_GRIP_CHECK,
+    PLACEMENT_VERIFICATION,
 )
 
 from legobuilder_interfaces.msg import (
@@ -43,7 +40,9 @@ class BuildPipeline:
 
     Receives callback functions for all ROS operations so it remains
     decoupled from the ROS node.  The pipeline tracks its current
-    build phase, pending objects, IK requests, and occlusion state.
+    build phase, IK requests, and occlusion state.  Queue management
+    and speculative IK precomputation are delegated to
+    PrecomputeManager.
 
     Attributes
     ----------
@@ -53,8 +52,6 @@ class BuildPipeline:
         ROS logger instance.
     executing_trajectory : bool
         True while the manipulator is executing a trajectory.
-    pending_objects : list[Object]
-        Queue of pile objects waiting to be processed.
     occlusion_footprint : list[tuple[float, float, float]]
         Precomputed (x, y, radius) circles for arm occlusion checks.
     pending_placement : ObjectType or None
@@ -76,6 +73,9 @@ class BuildPipeline:
         # --- Domain objects ---
         structure: Optional[BlockStructure],
         logger,
+        recovery_handler=None,
+        precompute_manager=None,
+        verifier=None,
     ):
         """Initialize the build pipeline with injected callbacks.
 
@@ -99,6 +99,10 @@ class BuildPipeline:
             Target structure (None disables build pipeline).
         logger
             ROS logger instance.
+        recovery_handler : RecoveryHandler or None
+            Grip failure recovery handler (injected by BrainNode).
+        precompute_manager : PrecomputeManager or None
+            Queue and speculative IK manager (injected by BrainNode).
         """
         self._send_ik_request = send_ik_request_fn
         self._publish_trajectory = publish_trajectory_fn
@@ -110,15 +114,16 @@ class BuildPipeline:
 
         self.structure = structure
         self.logger = logger
+        self._recovery = recovery_handler
+        self._precompute_manager = precompute_manager
+        self._verifier = verifier
 
         self.executing_trajectory: bool = False
-        self.pending_objects: list[Object] = []
         self.occlusion_footprint: list[tuple[float, float, float]] = []
         self._validation_grace_until: float = 0.0
 
         self._build_phase: str | None = None
         self._pickup_context: dict | None = None
-        self._diagonal_retries: int = 0
         self.pending_placement: ObjectType | None = None
 
         self._last_q: np.ndarray | None = None
@@ -150,13 +155,18 @@ class BuildPipeline:
         is_manipulator_online : bool
             True if both manipulator and IK solver are online.
         """
+        if self._build_phase in ('verify',):
+            return
+
         if not is_manipulator_online:
             return
 
         if not detected_objects:
             if (self.executing_trajectory
                     and self._get_t() >= self._validation_grace_until):
-                self.validate_queue([])
+                self._precompute_manager.validate_queue(
+                    [], self.is_in_occlusion_zone,
+                )
             return
 
         if self.structure is None:
@@ -169,7 +179,9 @@ class BuildPipeline:
 
         if self.executing_trajectory or self._primary_ik_id is not None:
             if self._get_t() >= self._validation_grace_until:
-                self.validate_queue(detected_pile)
+                self._precompute_manager.validate_queue(
+                    detected_pile, self.is_in_occlusion_zone,
+                )
         else:
             if not detected_pile:
                 return
@@ -183,7 +195,7 @@ class BuildPipeline:
             for obj_type, count in type_counts.items():
                 self.logger.info(f"  {obj_type.name}: {count}")
 
-            self.pending_objects = detected_pile.copy()
+            self._precompute_manager.select_and_queue(detected_pile)
             self.process_next_object()
 
     # ── Object processing ─────────────────────────────────────────────
@@ -191,16 +203,65 @@ class BuildPipeline:
     def process_next_object(self) -> None:
         """Process the next pending object via the 3-phase build flow.
 
-        Plans grasp phase and sends an async IK request, then
-        returns immediately.
+        Checks the PrecomputeManager for a precomputed result first.
+        If none is available, plans the grasp phase and sends an async
+        IK request, then returns immediately.
         """
-        if not self.pending_objects:
+        if not self._precompute_manager.pending_objects:
             self.executing_trajectory = False
             self.occlusion_footprint = []
             return
 
+        obj, precomputed_data = self._precompute_manager.pop_next()
+        if obj is None:
+            self.executing_trajectory = False
+            self.occlusion_footprint = []
+            return
+
+        if precomputed_data is not None:
+            grasp_states, context = precomputed_data
+            self.logger.info(
+                f"Using precomputed trajectory"
+                f" for {obj.obj_type.name}"
+                f" at ({obj.center_xyz[0]:.3f},"
+                f" {obj.center_xyz[1]:.3f})"
+            )
+            context['obj'] = obj
+            self._pickup_context = context
+            if self._recovery is not None and 'p_pick' in context:
+                self._recovery.reset(context['p_pick'])
+
+            self._build_phase = 'grasp'
+            self._publish_trajectory(
+                grasp_states,
+                TrajectoryCommandMsg.COMMAND_REPLACE,
+            )
+            self.executing_trajectory = True
+
+            grace_duration = sum(
+                (s.min_duration or 0)
+                + s.delay_before + s.delay_after
+                for s in grasp_states
+            )
+            self._validation_grace_until = (
+                self._get_t() + grace_duration
+            )
+            self.compute_occlusion_footprint(grasp_states)
+
+            self.logger.info(
+                f"Grasp phase (precomputed): published "
+                f"{len(grasp_states)} states"
+            )
+            self._precompute_manager.precompute_next()
+            return
+
+        # Normal path: plan grasp and send IK request
+        # Put the object back for plan_grasp to select from
+        self._precompute_manager.pending_objects.insert(0, obj)
         result = self.structure.plan_grasp(
-            detected_objects=self.pending_objects,
+            detected_objects=(
+                self._precompute_manager.pending_objects
+            ),
         )
         obj, grasp_states, context = result
         if obj is None or grasp_states is None:
@@ -208,17 +269,19 @@ class BuildPipeline:
             self.occlusion_footprint = []
             return
 
-        if obj in self.pending_objects:
-            self.pending_objects.remove(obj)
+        if obj in self._precompute_manager.pending_objects:
+            self._precompute_manager.pending_objects.remove(obj)
 
         self.logger.info(
             f"Processing {obj.obj_type.name}"
-            f" at ({obj.center_xyz[0]:.3f}, {obj.center_xyz[1]:.3f})"
+            f" at ({obj.center_xyz[0]:.3f},"
+            f" {obj.center_xyz[1]:.3f})"
         )
 
         context['obj'] = obj
         self._pickup_context = context
-        self._diagonal_retries = 0
+        if self._recovery is not None and 'p_pick' in context:
+            self._recovery.reset(context['p_pick'])
 
         request_id = self._send_ik_request(
             grasp_states, IKRequestMsg.REQUEST_PRIMARY
@@ -255,6 +318,8 @@ class BuildPipeline:
             self.on_approach_complete()
         elif self._build_phase == 'place':
             self.on_place_complete()
+        elif self._build_phase == 'verify':
+            self._verifier.on_trajectory_complete()
         else:
             self.process_next_object()
 
@@ -271,7 +336,7 @@ class BuildPipeline:
             request_id = self._request_grip_check()
             if request_id is not None:
                 self._pending_grip_check_id = request_id
-                self.logger.info(
+                self.logger.debug(
                     f"Sent visual grip check request {request_id}"
                 )
 
@@ -344,15 +409,17 @@ class BuildPipeline:
             return
 
         if quality == GRIP_LOW:
-            self.handle_low_grip(
-                f"visual check (quality={quality})"
+            self._dispatch_recovery(
+                self._recovery.handle_low_grip,
+                f"visual check (quality={quality})",
             )
             return
 
         is_bad = quality in (GRIP_DIAGONAL, GRIP_PARTIAL, GRIP_HIGH)
         if is_bad:
-            self.handle_bad_grip(
-                f"visual check (quality={quality})"
+            self._dispatch_recovery(
+                self._recovery.handle_bad_grip,
+                f"visual check (quality={quality})",
             )
             return
 
@@ -372,111 +439,6 @@ class BuildPipeline:
             self._grip_check_timer = None
         self.proceed_to_approach()
 
-    def handle_bad_grip(self, reason: str) -> None:
-        """Handle bad grip: attempt re-grip or abort to Q_READY.
-
-        Rotates the grip by 45 degrees and re-attempts.  After
-        DIAGONAL_GRIP_MAX_RETRIES failures, clears build state
-        and sends a recovery trajectory.
-
-        Arguments
-        ---------
-        reason : str
-            Human-readable description of the grip failure.
-        """
-        ctx = self._pickup_context
-
-        if self._diagonal_retries < DIAGONAL_GRIP_MAX_RETRIES:
-            self._diagonal_retries += 1
-            new_roll = ctx['pickup_roll'] + pi / 4
-            ctx['pickup_roll'] = new_roll
-            self.logger.info(
-                f"Bad grip detected ({reason}), "
-                f"re-gripping attempt "
-                f"{self._diagonal_retries}/"
-                f"{DIAGONAL_GRIP_MAX_RETRIES}"
-            )
-            regrip_states = self.structure.plan_regrip(
-                ctx['p_pick'], new_roll,
-            )
-            request_id = self._send_ik_request(
-                regrip_states, IKRequestMsg.REQUEST_PRIMARY
-            )
-            self._primary_ik_id = request_id
-            self._primary_ik_data = {
-                'obj': ctx.get('obj'),
-                'trajectory_states': regrip_states,
-                'phase': 'grasp',
-            }
-            return
-
-        self.logger.warning(
-            f"Bad grip persists after "
-            f"{DIAGONAL_GRIP_MAX_RETRIES} retries ({reason}), "
-            f"aborting to Q_READY"
-        )
-        self.clear_build_state()
-        recovery_states = self._build_recovery_states(self._last_q)
-        self._publish_trajectory(
-            recovery_states, TrajectoryCommandMsg.COMMAND_REPLACE
-        )
-        self.executing_trajectory = True
-
-    def handle_low_grip(self, reason: str) -> None:
-        """Handle low grip: nudge pick position outward and re-grip.
-
-        Nudges the pick position 1 cm radially outward from the base
-        motor on each retry.
-
-        Arguments
-        ---------
-        reason : str
-            Human-readable description of the grip failure.
-        """
-        ctx = self._pickup_context
-
-        if self._diagonal_retries < DIAGONAL_GRIP_MAX_RETRIES:
-            self._diagonal_retries += 1
-
-            # Nudge 1 cm radially outward from base.  p is a
-            # reference to ctx['p_pick'] so nudges stack.
-            p = ctx['p_pick']
-            d = p[:2] - BASE_MOTOR_POS[:2]
-            d_hat = d / np.linalg.norm(d)
-            p[:2] += d_hat * 0.01  # 1 cm outward
-
-            self.logger.info(
-                f"Low grip ({reason}), nudging 1cm outward to "
-                f"({p[0]:.3f}, {p[1]:.3f}), "
-                f"attempt {self._diagonal_retries}/"
-                f"{DIAGONAL_GRIP_MAX_RETRIES}"
-            )
-            regrip_states = self.structure.plan_regrip(
-                ctx['p_pick'], ctx['pickup_roll']
-            )
-            request_id = self._send_ik_request(
-                regrip_states, IKRequestMsg.REQUEST_PRIMARY
-            )
-            self._primary_ik_id = request_id
-            self._primary_ik_data = {
-                'obj': ctx.get('obj'),
-                'trajectory_states': regrip_states,
-                'phase': 'grasp',
-            }
-            return
-
-        self.logger.warning(
-            f"Low grip persists after "
-            f"{DIAGONAL_GRIP_MAX_RETRIES} retries ({reason}), "
-            f"aborting to Q_READY"
-        )
-        self.clear_build_state()
-        recovery_states = self._build_recovery_states(self._last_q)
-        self._publish_trajectory(
-            recovery_states, TrajectoryCommandMsg.COMMAND_REPLACE
-        )
-        self.executing_trajectory = True
-
     # ── Phase 2: Approach ─────────────────────────────────────────────
 
     def proceed_to_approach(self) -> None:
@@ -487,7 +449,6 @@ class BuildPipeline:
         has and selects a placement roll that avoids obstruction.
         """
         ctx = self._pickup_context
-        self._diagonal_retries = 0
         row, col, layer = ctx['target_cell']
 
         mating_faces = self.structure.get_horizontal_mating_faces(
@@ -528,8 +489,15 @@ class BuildPipeline:
         row, col, layer = ctx['target_cell']
         placement_roll = ctx['placement_roll']
 
+        will_verify = (
+            PLACEMENT_VERIFICATION
+            and self._verifier is not None
+            and np.any(self.structure.placed_grid)
+        )
+
         place_states = self.structure.plan_placement(
             row, col, layer, placement_roll,
+            return_to_ready=not will_verify,
         )
         request_id = self._send_ik_request(
             place_states, IKRequestMsg.REQUEST_PRIMARY
@@ -544,16 +512,62 @@ class BuildPipeline:
     # ── Phase 3: Place ────────────────────────────────────────────────
 
     def on_place_complete(self) -> None:
-        """Handle place completion: confirm block and process next."""
+        """Handle place completion: verify or confirm placement."""
         self.logger.info(
-            "Place phase complete, confirming block placement"
+            "Place phase complete"
         )
+
+        if (PLACEMENT_VERIFICATION
+                and self._verifier is not None
+                and self._pickup_context is not None):
+            target_cell = self._pickup_context.get('target_cell')
+            # Skip verification for the very first block (no neighbors to verify against)
+            is_first_block = not np.any(self.structure.placed_grid)
+            if target_cell is not None and not is_first_block:
+                self._build_phase = 'verify'
+                self.executing_trajectory = False
+                self._verifier.start_verification(
+                    target_cell=target_cell,
+                    pickup_context=self._pickup_context,
+                    on_result=self.on_verification_result,
+                )
+                return
+
+        self._confirm_and_advance()
+
+    def _confirm_and_advance(self) -> None:
+        """Confirm placement and advance to next object."""
+        self.logger.info("Confirming block placement")
         self.structure.confirm_block_placed()
         self.pending_placement = None
         self._build_phase = None
         self._pickup_context = None
-        self._diagonal_retries = 0
+        self._precompute_manager.clear()
         self.process_next_object()
+
+    def on_verification_result(self, result: str) -> None:
+        """Handle verification outcome from PlacementVerifier.
+
+        Arguments
+        ---------
+        result : str
+            'verified' or 'failed'.
+        """
+        if result == 'verified':
+            self.logger.info(
+                "Placement verified, confirming"
+            )
+            self._confirm_and_advance()
+        else:
+            self.logger.warning(
+                "Placement verification failed, "
+                "re-queuing block"
+            )
+            self.pending_placement = None
+            self._build_phase = None
+            self._pickup_context = None
+            self._precompute_manager.clear()
+            self.process_next_object()
 
     # ── IK response handling ──────────────────────────────────────────
 
@@ -580,6 +594,20 @@ class BuildPipeline:
         q_solutions : list[float]
             Flat list of solved joint angles.
         """
+        # Route IK responses during verification/recovery to verifier
+        if (self._build_phase == 'verify'
+                and self._verifier is not None):
+            self._verifier.on_ik_response(
+                request_id, success, q_solutions,
+            )
+            return
+
+        if request_type == IKRequestMsg.REQUEST_PRECOMPUTE:
+            self._precompute_manager.on_precompute_response(
+                request_id, success, q_solutions,
+            )
+            return
+
         if request_type == IKRequestMsg.REQUEST_PRIMARY:
             if request_id != self._primary_ik_id:
                 self.logger.info(
@@ -629,6 +657,7 @@ class BuildPipeline:
                     f"Grasp phase: published "
                     f"{len(trajectory_states)} states"
                 )
+                self._precompute_manager.precompute_next()
 
             elif phase == 'approach':
                 self._build_phase = 'approach'
@@ -668,12 +697,13 @@ class BuildPipeline:
         """Reset all 3-phase build state for recovery or restart."""
         self._build_phase = None
         self._pickup_context = None
-        self._diagonal_retries = 0
         self.pending_placement = None
-        self.pending_objects = []
+        self._precompute_manager.clear()
         self.occlusion_footprint = []
         self._primary_ik_id = None
         self._primary_ik_data = None
+        if self._verifier is not None and self._verifier.is_active:
+            self._verifier.reset()
 
     # ── Contact / grip failure recovery ───────────────────────────────
 
@@ -687,6 +717,9 @@ class BuildPipeline:
             during recovery).
         """
         self._last_q = current_q
+        if self._build_phase == 'verify' and self._verifier is not None:
+            # Block was already physically placed — force-confirm it
+            self.structure.confirm_block_placed()
         self.clear_build_state()
 
         recovery_states = self._build_recovery_states(
@@ -718,6 +751,10 @@ class BuildPipeline:
             return
 
         self._last_q = current_q
+        if self._build_phase == 'verify' and self._verifier is not None:
+            # Delegate to verifier — it will retry the recovery grasp
+            self._verifier.on_grip_failure()
+            return
         self.clear_build_state()
 
         recovery_states = self._build_recovery_states(current_q)
@@ -728,108 +765,6 @@ class BuildPipeline:
         self.logger.info(
             "Grip failure recovery: returning to Q_READY"
         )
-
-    # ── Queue validation ──────────────────────────────────────────────
-
-    def validate_queue(
-        self,
-        current_detections: list[Object],
-        verbose: bool = False,
-    ) -> None:
-        """Validate queued objects against current detections.
-
-        Removes objects that have moved or disappeared, unless they
-        are occluded by the arm's current trajectory footprint.
-
-        Arguments
-        ---------
-        current_detections : list[Object]
-            Pile blocks visible in the current frame.
-        verbose : bool
-            If True, log detailed per-object validation results.
-        """
-        to_remove = []
-        if verbose:
-            self.logger.info(
-                f"Queue validation: {len(self.pending_objects)} "
-                f"queued, {len(current_detections)} pile detections"
-            )
-        for queued_obj in self.pending_objects:
-            qxy = queued_obj.center_xyz[:2]
-            same_type = [
-                d for d in current_detections
-                if d.obj_type == queued_obj.obj_type
-            ]
-
-            if same_type:
-                dists = [
-                    np.linalg.norm(
-                        np.array(d.center_xyz[:2]) - np.array(qxy)
-                    )
-                    for d in same_type
-                ]
-                min_dist = min(dists)
-                if min_dist > QUEUE_MOVEMENT_THRESHOLD:
-                    occluded = self.is_in_occlusion_zone(qxy)
-                    if not occluded:
-                        to_remove.append(queued_obj)
-                        if verbose:
-                            self.logger.info(
-                                f"  REMOVE "
-                                f"{queued_obj.obj_type.name} "
-                                f"({qxy[0]:.3f}, {qxy[1]:.3f}):"
-                                f" {len(same_type)} same-type "
-                                f"detected, "
-                                f"nearest={min_dist:.3f}m "
-                                f"> threshold="
-                                f"{QUEUE_MOVEMENT_THRESHOLD}m"
-                                f", not occluded"
-                            )
-                    else:
-                        if verbose:
-                            self.logger.info(
-                                f"  KEEP "
-                                f"{queued_obj.obj_type.name} "
-                                f"({qxy[0]:.3f}, {qxy[1]:.3f}):"
-                                f" {len(same_type)} same-type "
-                                f"detected, "
-                                f"nearest={min_dist:.3f}m "
-                                f"> threshold, but "
-                                f"OCCLUDED by arm"
-                            )
-                else:
-                    if verbose:
-                        self.logger.debug(
-                            f"  KEEP "
-                            f"{queued_obj.obj_type.name} "
-                            f"({qxy[0]:.3f}, {qxy[1]:.3f}): "
-                            f"matched at {min_dist:.3f}m "
-                            f"<= {QUEUE_MOVEMENT_THRESHOLD}m"
-                        )
-            else:
-                occluded = self.is_in_occlusion_zone(qxy)
-                if not occluded:
-                    to_remove.append(queued_obj)
-                    if verbose:
-                        self.logger.info(
-                            f"  REMOVE "
-                            f"{queued_obj.obj_type.name} "
-                            f"({qxy[0]:.3f}, {qxy[1]:.3f}): "
-                            f"no same-type detected, "
-                            f"not occluded"
-                        )
-                else:
-                    if verbose:
-                        self.logger.info(
-                            f"  KEEP "
-                            f"{queued_obj.obj_type.name} "
-                            f"({qxy[0]:.3f}, {qxy[1]:.3f}): "
-                            f"no same-type detected, "
-                            f"but OCCLUDED by arm"
-                        )
-
-        for obj in to_remove:
-            self.pending_objects.remove(obj)
 
     # ── Occlusion computation ─────────────────────────────────────────
 
@@ -889,6 +824,40 @@ class BuildPipeline:
         return False
 
     # ── Private helpers ───────────────────────────────────────────────
+
+    def _dispatch_recovery(self, handler_fn, reason: str) -> None:
+        """Dispatch a grip recovery attempt and update pipeline state.
+
+        Calls the given RecoveryHandler method, then either updates
+        IK request state on retry or aborts to Q_READY if recovery
+        is exhausted.
+
+        Arguments
+        ---------
+        handler_fn : callable
+            RecoveryHandler.handle_bad_grip or handle_low_grip.
+        reason : str
+            Human-readable description of the grip failure.
+        """
+        result = handler_fn(
+            self._pickup_context,
+            reason,
+            IKRequestMsg.REQUEST_PRIMARY,
+        )
+        if result is not None:
+            request_id, ik_data = result
+            self._primary_ik_id = request_id
+            self._primary_ik_data = ik_data
+        else:
+            self.clear_build_state()
+            recovery_states = self._build_recovery_states(
+                self._last_q
+            )
+            self._publish_trajectory(
+                recovery_states,
+                TrajectoryCommandMsg.COMMAND_REPLACE,
+            )
+            self.executing_trajectory = True
 
     def _build_recovery_states(self, current_q, delay_before=0.0):
         """Build a recovery trajectory: lift in place, then Q_READY.

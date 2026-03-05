@@ -148,7 +148,7 @@ class WeightModel:
         # gravity compensation undershoot. Original comment said 0.15
         # but code uses 0.2.
         self.elbow_support = (self.upperarm_mass + self.wrist_tilt_mass +
-                              self.wrist_tilt_support + 0.2)
+                              self.wrist_tilt_support + 0.3)
         self.shoulder_support = (self.lowerarm_mass + self.elbow_mass +
                                  self.elbow_support)
 

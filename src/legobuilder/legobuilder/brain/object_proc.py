@@ -1,18 +1,18 @@
 """Object processing pipeline for the brain node.
 
-Buffers raw contour-derived objects, clusters them spatially with DBSCAN,
+Buffers raw contour-derived objects, clusters them spatially with HDBSCAN,
 and applies temporal stability filtering to produce reliable detections.
 """
 
 import cv2
 import numpy as np
 from collections import defaultdict
-from sklearn.cluster import DBSCAN
+from sklearn.cluster import HDBSCAN, DBSCAN
 
 from legobuilder.schemas import ObjectType, Object
 
 from legobuilder.config import (
-    BLOCK_DIMS,
+    BLOCK_SIZE,
     BUFFER_DURATION,
     CLUSTERING_SETTINGS,
     STABILITY_THRESHOLDS,
@@ -37,7 +37,7 @@ class ObjectProcessor:
 
     Implements a three-stage pipeline: (1) append new observations to a
     time-bounded buffer, (2) cluster buffered observations per object
-    type using DBSCAN, (3) detect stable objects by checking positional
+    type using HDBSCAN, (3) detect stable objects by checking positional
     and angular displacement within each cluster over time.
 
     Attributes
@@ -51,7 +51,7 @@ class ObjectProcessor:
     buffer_duration : float
         Maximum age (seconds) of buffered observations.
     clustering_settings : dict
-        DBSCAN eps, min_samples, and max_items per ObjectType.
+        HDBSCAN min_samples, eps, and max_items per ObjectType.
     stability_thresholds : dict
         Maximum positional and angular displacement per ObjectType.
     presence_duration_threshold : float
@@ -123,17 +123,6 @@ class ObjectProcessor:
             1080x1920x3 RGB image.
         """
         IMG_H, IMG_W = 1080, 1920
-        # Workspace bounds matching ArUco calibration (mapping.py)
-        WORLD_X_MIN, WORLD_X_MAX = 0.18, 1.48
-        WORLD_Y_MIN, WORLD_Y_MAX = 0.04, 0.68
-
-        def w2p(wx, wy):
-            px = int((wx - WORLD_X_MIN) / (WORLD_X_MAX - WORLD_X_MIN) * IMG_W)
-            py = int(
-                (1.0 - (wy - WORLD_Y_MIN) / (WORLD_Y_MAX - WORLD_Y_MIN))
-                * IMG_H
-            )
-            return (px, py)
 
         canvas = np.zeros((IMG_H, IMG_W, 3), dtype=np.uint8)
 
@@ -145,32 +134,10 @@ class ObjectProcessor:
         for obj in detected_objects:
             color = _OBJ_COLORS.get(obj.obj_type, (255, 255, 255))
 
-            if obj.corner_xys is not None and len(obj.corner_xys) >= 3:
-                pts = np.array(
-                    [w2p(c[0], c[1]) for c in obj.corner_xys],
-                    dtype=np.int32,
-                )
-                cv2.fillPoly(canvas, [pts], color)
-            else:
-                cx, cy = obj.center_xyz[0], obj.center_xyz[1]
-                half = BLOCK_DIMS['thickness'] / 2.0
-                yaw = obj.angle
+            cv2.fillPoly(canvas, [np.array(obj.corner_uvs, dtype=np.int32)], color)
 
-                cos_a, sin_a = np.cos(yaw), np.sin(yaw)
-                offsets = [
-                    (-half, -half), (half, -half),
-                    (half, half), (-half, half),
-                ]
-                corners = []
-                for dx, dy in offsets:
-                    wx = cx + cos_a * dx - sin_a * dy
-                    wy = cy + sin_a * dx + cos_a * dy
-                    corners.append(w2p(wx, wy))
-                pts = np.array(corners, dtype=np.int32)
-                cv2.fillPoly(canvas, [pts], color)
-
-            cp = w2p(obj.center_xyz[0], obj.center_xyz[1])
-            cv2.circle(canvas, cp, 3, (255, 255, 255), -1)
+            cp = obj.center_uv[0], obj.center_uv[1]
+            cv2.circle(canvas, cp, 3, (255, 0, 0), -1)
 
             # cv2.putText(canvas, label, (cp[0] + 5, cp[1] - 5),
             #             cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 1)
@@ -210,7 +177,7 @@ class ObjectProcessor:
                 self.object_buffer[obj_type].pop(0)
 
     def cluster_buffered_objects(self, obj_type: ObjectType):
-        """Cluster buffered observations of one type using DBSCAN.
+        """Cluster buffered observations of one type using HDBSCAN.
 
         Sets the obj_label field on each buffered Object.
 
@@ -234,9 +201,15 @@ class ObjectProcessor:
             return
 
         settings = self.clustering_settings[obj_type]
+        # labels = HDBSCAN(
+        #     min_cluster_size=settings['min_samples'],
+        #     min_samples=settings['min_samples'],
+        #     cluster_selection_epsilon=settings['eps'],
+        # ).fit(np.array(obj_centers)).labels_
         labels = DBSCAN(
+            # min_cluster_size=settings['min_samples'],
+            min_samples=settings['min_samples'],
             eps=settings['eps'],
-            min_samples=settings['min_samples']
         ).fit(np.array(obj_centers)).labels_
         labels = [int(label) if label != -1 else None for label in labels]
 
@@ -368,9 +341,12 @@ class ObjectProcessor:
                         t=l_objs[-1].t,
                         frame_idx=l_objs[-1].frame_idx,
                         obj_type=obj_type,
+                        center_uv=l_objs[-1].center_uv,
                         center_xyz=center_xyz,
-                        angle=angle,
-                        corner_xys=corner_xys,
+                        angle=l_objs[-1].angle,
+                        corner_xys=l_objs[-1].corner_xys,
+                        corner_uvs=l_objs[-1].corner_uvs,
+                        face_conns_xyzs=l_objs[-1].face_conns_xyzs, # TODO smooth this and check if above threshold
                     )
 
                     type_candidates.append({

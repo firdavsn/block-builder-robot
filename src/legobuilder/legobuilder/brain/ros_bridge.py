@@ -15,10 +15,12 @@ from legobuilder_interfaces.msg import (
     TrajectoryStateMsg,
     TrajectoryCommandMsg,
     GripCheckRequestMsg,
-    ScanRequestMsg,
 )
 
+from legobuilder_interfaces.msg import ContourInfoMsg
+
 from legobuilder.kinematics.trajectory import TrajectoryState
+from legobuilder.schemas import ObjectType, Object
 from legobuilder.config import NUM_DOFS, JOINT_NAMES
 
 
@@ -241,33 +243,78 @@ def build_grip_check_request(
     return msg
 
 
-# ── Scan request ─────────────────────────────────────────────────────
+# ── Contour message conversion ───────────────────────────────────────
 
-def build_scan_request(
-    request_id: str,
-    camera_to_world: np.ndarray,
-    stamp=None,
-) -> ScanRequestMsg:
-    """Build a ScanRequestMsg with a flattened 4x4 camera-to-world matrix.
+def _color_to_object_type(color):
+    """Map a ContourInfoMsg color constant to an ObjectType enum value.
+
+    Returns None for unrecognized colors.
+    """
+    if color == ContourInfoMsg.YELLOW:
+        return ObjectType.YELLOW_BLOCK
+    elif color == ContourInfoMsg.BLUE:
+        return ObjectType.BLUE_BLOCK
+    elif color == ContourInfoMsg.GREEN:
+        return ObjectType.GREEN_BLOCK
+    elif color == ContourInfoMsg.RED:
+        return ObjectType.RED_BLOCK
+    else:
+        return None
+
+
+def convert_contour_msgs_to_objects(
+    contour_msgs: list[ContourInfoMsg],
+    t_now: float,
+    logger
+) -> list[Object]:
+    """Convert ROS ContourInfoMsg list to internal Object list.
 
     Arguments
     ---------
-    request_id : str
-        Unique identifier for this scan.
-    camera_to_world : np.ndarray
-        A 4x4 numpy array representing the camera-to-world transform.
-    stamp
-        An optional ROS builtin_interfaces/Time message.  If
-        None the header stamp is left at its default (zero).
+    contour_msgs : list[ContourInfoMsg]
+        Raw contour messages from the detector node.
+    t_now : float
+        Current time in seconds (used as object timestamp).
 
     Returns
     -------
-    ScanRequestMsg
-        A populated message ready to publish.
+    list[Object]
+        Domain objects with world-frame positions and types.
     """
-    msg = ScanRequestMsg()
-    msg.request_id = request_id
-    msg.camera_to_world = camera_to_world.flatten().tolist()
-    if stamp is not None:
-        msg.header.stamp = stamp
-    return msg
+    objects = []
+    for msg in contour_msgs:
+        if msg.shape_type == ContourInfoMsg.CIRCLE:
+            obj = Object(
+                t=t_now,
+                frame_idx=msg.frame_idx,
+                obj_type=ObjectType.DISK,
+                center_xyz=(msg.center_x, msg.center_y, msg.center_z),
+            )
+        elif msg.shape_type == ContourInfoMsg.SQUARE:
+            obj_type = _color_to_object_type(msg.color)
+            if obj_type is None:
+                continue
+            corner_xys = list(zip(msg.corner_world_xs, msg.corner_world_ys))
+            corner_uvs = list(zip(msg.corner_world_us, msg.corner_world_vs))
+            face_conns_xyzs = [
+                (x, y, z) for (x, y, z) in zip(msg.face_conns_xs, msg.face_conns_ys, msg.face_conns_zs)
+            ]
+            obj = Object(
+                t=t_now,
+                frame_idx=msg.frame_idx,
+                obj_type=obj_type,
+                center_uv=(msg.center_u, msg.center_v),
+                center_xyz=(msg.center_x, msg.center_y, msg.center_z),
+                angle=msg.angle,
+                corner_xys=corner_xys,
+                corner_uvs=corner_uvs,
+                face_conns_xyzs=face_conns_xyzs,
+                quaternion=(
+                    msg.quaternion.x, msg.quaternion.y,
+                    msg.quaternion.z, msg.quaternion.w,
+                ),
+            )
+        else:
+            continue
+        objects.append(obj)
+    return objects

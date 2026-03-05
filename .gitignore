@@ -87,8 +87,10 @@ CATKIN_IGNORE
 data/rosbags/
 .claude/
 CLAUDE.md
-.planning/
+.planning*
 depth-anything-3/*
 uv.lock
 data/runtime_grip_depths/grip_check_*
 unused_*
+planning.zip
+misc/

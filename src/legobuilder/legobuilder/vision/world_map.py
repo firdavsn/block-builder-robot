@@ -117,6 +117,37 @@ class WorldMap:
                 f"{self._store.voxel_count} total voxels"
             )
 
+    def integrate_world_points(
+        self,
+        points: np.ndarray,
+        colors: np.ndarray,
+    ) -> None:
+        """Integrate points already in world frame (no camera transform).
+
+        Bypasses camera-frame range filtering since overhead-derived
+        points are already in world coordinates.  VoxelStore still
+        applies workspace clipping.
+
+        Arguments
+        ---------
+        points : np.ndarray
+            (N, 3) float array of XYZ in world frame.
+        colors : np.ndarray
+            (N, 3) float or uint8 array of RGB per point.
+        """
+        if len(points) == 0:
+            return
+
+        n_new = self._store.integrate(
+            points, colors, np.eye(4, dtype=np.float64))
+
+        if self.logger:
+            self.logger.debug(
+                f"WorldMap.integrate_world_points: "
+                f"{len(points)} pts → {n_new} new voxels, "
+                f"{self._store.voxel_count} total"
+            )
+
     # ── Internal Helpers ────────────────────────────────────────────────
 
     def _get_filtered_data(
@@ -260,7 +291,7 @@ class WorldMap:
         Returns
         -------
         HeightResult or None
-            :class:`HeightResult` or None.
+            HeightResult or None.
         """
         return self._store.query_height(x, y, radius, obs_min=obs_min)
 
@@ -281,16 +312,17 @@ class WorldMap:
         radius : float
             XY search radius (metres).
         z_min : float
-            Minimum Z (inclusive).
+            Minimum Z (inclusive); meters.
         z_max : float
-            Maximum Z (inclusive).
+            Maximum Z (inclusive); meters.
         confidence_min : float, optional
             Log-odds threshold.
 
         Returns
         -------
         dict[str, np.ndarray]
-            Dict of numpy arrays (centres, colours, log_odds, obs_count, keys).
+            Dict of numpy arrays (centres, colours, log_odds, obs_count, keys),
+            representing the voxels.
         """
         return self._store.query_region(
             xy_center, radius, z_min=z_min, z_max=z_max,
@@ -515,7 +547,7 @@ class WorldMap:
         Returns
         -------
         WorldMap
-            A new :class:`WorldMap` with restored config and voxel state.
+            A new WorldMap with restored config and voxel state.
         """
         data = np.load(path, allow_pickle=False)
 

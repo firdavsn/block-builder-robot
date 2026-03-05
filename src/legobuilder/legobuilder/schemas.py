@@ -13,28 +13,50 @@ from dataclasses import dataclass
 
 # ── Color and Object Type Enums ─────────────────────────────────────
 
+RED_RGB = (255, 0, 0)
+GREEN_RGB = (0, 255, 0)
+BLUE_RGB = (0, 0, 255)
+YELLOW_RGB = (255, 255, 0)
+WHITE_RGB = (255, 255, 255)
+ORANGE_RGB = (255, 165, 0)
+
 class Color(Enum):
     """Named colors used for block detection and HSV filtering.
 
     Attributes
     ----------
     ORANGE : int
-        Orange (0).
+        Orange (1).
     YELLOW : int
-        Yellow (1).
+        Yellow (2).
     BLUE : int
-        Blue (2).
+        Blue (3).
     GREEN : int
-        Green (3).
+        Green (4).
     RED : int
-        Red (4).
+        Red (5).
     """
+    ORANGE = 1
+    YELLOW = 2
+    BLUE = 3
+    GREEN = 4
+    RED = 5
 
-    ORANGE = 0
-    YELLOW = 1
-    BLUE = 2
-    GREEN = 3
-    RED = 4
+    @classmethod
+    def to_rgb(cls, color):
+        """Return the RGB tuple for this color."""
+        if color == cls.RED:
+            return RED_RGB
+        elif color == cls.GREEN:
+            return GREEN_RGB
+        elif color == cls.BLUE:
+            return BLUE_RGB
+        elif color == cls.YELLOW:
+            return YELLOW_RGB
+        elif color == cls.ORANGE:
+            return ORANGE_RGB
+        else:
+            return None
 
     @classmethod
     def from_str(cls, color_str: str):
@@ -69,6 +91,17 @@ class Color(Enum):
         else:
             raise ValueError(f"Unknown color string: {color_str}")
 
+
+class Direction(Enum):
+    """Direction of a connected neighbor relative to a block.
+
+    """
+    ABOVE = (0, 1, 0)   # corners 0, 1
+    BELOW = (0, -1, 0)  # corners 2, 3
+    LEFT  = (-1, 0, 0)  # corners 0, 3
+    RIGHT = (1, 0, 0)   # corners 1, 2
+    FRONT = (0, 0, 1)
+    BACK  = (0, 0, -1)
 
 class ObjectType(Enum):
     """Block and object types with integer values for grid storage.
@@ -196,10 +229,14 @@ class RectangleContourInfo(ContourInfo):
         Pixel coordinates (u, v) of the rectangle center.
     center_xy : tuple[float, float]
         World coordinates (x, y) of the rectangle center in meters.
-    length : int
+    length_px : int
         Rectangle length in pixels.
-    width : int
+    width_px : int
         Rectangle width in pixels.
+    length_m : float
+        Rectangle length in meters.
+    width_m : float
+        Rectangle width in meters.
     corner_uvs : list[tuple[int, int]]
         Pixel coordinates of the four corners.
     corner_xys : list[tuple[float, float]]
@@ -212,11 +249,14 @@ class RectangleContourInfo(ContourInfo):
 
     center_uv: tuple[int, int]
     center_xy: tuple[float, float]
-    length: int
-    width: int
+    length_px: int
+    width_px: int
+    length_m: float
+    width_m: float
     corner_uvs: list[tuple[int, int]] = None
     corner_xys: list[tuple[float, float]] = None
     angle: float = None
+    angle_px: float = None
     quaternion: tuple[float, float, float, float] = None
 
 
@@ -229,7 +269,7 @@ class SquareContourInfo(ContourInfo):
         Pixel coordinates (u, v) of the square center.
     center_xy : tuple[float, float]
         World coordinates (x, y) of the square center in meters.
-    size : int
+    size_px : int
         Side length in pixels.
     corner_uvs : list[tuple[int, int]]
         Pixel coordinates of the four corners.
@@ -239,45 +279,22 @@ class SquareContourInfo(ContourInfo):
         Orientation in radians north of the x-axis.
     quaternion : tuple[float, float, float, float]
         Orientation as [x, y, z, w] quaternion.
+    corner_conns_px : list[tuple[int, int]]
+        Pixel coordinates of the corners connected to other blocks.
+    face_conns_xyzs 
     """
 
     center_uv: tuple[int, int]
     center_xy: tuple[float, float]
-    size: int
-    corner_uvs: list[tuple[int, int]] = None
-    corner_xys: list[tuple[float, float]] = None
-    angle: float = None
+    size_px: int
+    corner_uvs: list[tuple[int, int]]
+    corner_xys: list[tuple[float, float]]
+    angle: float
+    corner_conns_px: list[tuple[int, int]] = []
+    face_conns_xyzs: list[tuple[float, float, float]] = []
     quaternion: tuple[float, float, float, float] = None
-
-
-class BlockContourInfo(ContourInfo):
-    """Contour detection result for a block (always square).
-
-    Attributes
-    ----------
-    center_uv : tuple[int, int]
-        Pixel coordinates (u, v) of the block center.
-    center_xy : tuple[float, float]
-        World coordinates (x, y) of the block center in meters.
-    size : int
-        Side length in pixels.
-    corner_uvs : list[tuple[int, int]]
-        Pixel coordinates of the four corners.
-    corner_xys : list[tuple[float, float]]
-        World coordinates of the four corners in meters.
-    angle : float
-        Orientation in radians north of the x-axis.
-    quaternion : tuple[float, float, float, float]
-        Orientation as [x, y, z, w] quaternion.
-    """
-
-    center_uv: tuple[int, int]
-    center_xy: tuple[float, float]
-    size: int
-    corner_uvs: list[tuple[int, int]] = None
-    corner_xys: list[tuple[float, float]] = None
-    angle: float = None
-    quaternion: tuple[float, float, float, float] = None
+    z_level: int = 0        # height layer index (1-based, 0 = unset/camera)
+    center_z: float = 0.0   # world z coordinate
 
 
 # ── Detected Object Model ───────────────────────────────────────────
@@ -305,6 +322,8 @@ class Object(BaseModel):
         Orientation as [x, y, z, w] quaternion.
     corner_xys : list[tuple[float, float]]
         World coordinates of the object's corners in meters.
+    corner_conns : list[bool]
+        Connection info for each corner (for squares); index matches that of corner_xys.
     obj_label : int
         Cluster label assigned by DBSCAN.
     contour_info : ContourInfo
@@ -314,9 +333,13 @@ class Object(BaseModel):
     t: float
     frame_idx: int
     obj_type: ObjectType
+    center_uv: tuple[int, int]
     center_xyz: tuple[float, float, float]
     angle: float = None
+    corner_xys: list[tuple[float, float]]
+    corner_uvs: list[tuple[int, int]]
+    # corner_conns: Optional[list[bool]] = None
+    face_conns_xyzs: list[tuple[float, float, float]]
     quaternion: tuple[float, float, float, float] = None
-    corner_xys: Optional[list[tuple[float, float]]] = None
     obj_label: Optional[int] = None
     contour_info: Optional[ContourInfo] = None

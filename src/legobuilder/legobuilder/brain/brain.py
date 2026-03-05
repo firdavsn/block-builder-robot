@@ -6,6 +6,8 @@ heartbeats.  Delegates build logic to BuildPipeline and
 serialization to ros_bridge.
 """
 
+from collections import deque
+
 import rclpy
 import numpy as np
 from rclpy.node import Node
@@ -26,6 +28,7 @@ from legobuilder_interfaces.msg import (
     ScanRequestMsg,
     GripCheckRequestMsg,
     GripCheckResponseMsg,
+    WorldmapDetectRequestMsg,
 )
 
 from legobuilder.kinematics.trajectory import TrajectoryState
@@ -37,7 +40,6 @@ from legobuilder.kinematics.block_manipulator import (
 from legobuilder.config import (
     Q_READY,
     JOINT_NAMES,
-    CAMERA_JOINT_NAMES,
     HEARTBEAT_RATE,
     HEARTBEAT_TIMEOUT,
     GRIPPER_JOINT_INDEX,
@@ -45,12 +47,19 @@ from legobuilder.config import (
     STRUCTURE_BUILD_DEMO,
     EE_DEPTH_SCAN,
     SCAN_INTERVAL,
+    JOINT_STATE_BUFFER_DURATION,
     VISUAL_GRIP_CHECK,
+    DIAGONAL_GRIP_MAX_RETRIES,
+    ENABLE_IK_PRECOMPUTE,
+    PLACEMENT_VERIFICATION,
 )
 
-from legobuilder.brain.process import BrainProcessor
+from legobuilder.brain.object_proc import ObjectProcessor
 from legobuilder.brain.block_structure import BlockStructure
 from legobuilder.brain.build_pipeline import BuildPipeline
+from legobuilder.brain.recovery import RecoveryHandler
+from legobuilder.brain.precompute import PrecomputeManager
+from legobuilder.brain.verification import PlacementVerifier
 from legobuilder.brain import ros_bridge
 
 
@@ -70,9 +79,8 @@ class BrainNode(Node):
         ROS clock.
     block_manipulator : BlockManipulator
         FK/IK wrapper for the arm and camera chains.
-    processor : BrainProcessor
-        Converts contour messages to domain objects and runs
-        the detection pipeline.
+    object_processor : ObjectProcessor
+        Handles buffering, clustering, and temporal stability.
     pipeline : BuildPipeline
         3-phase build state machine (grasp -> approach -> place).
     is_manipulator_online : bool
@@ -107,18 +115,10 @@ class BrainNode(Node):
         tip_chain = KinematicChain(
             self, "world", "tip", JOINT_NAMES,
         )
-        camera_chain = KinematicChain(
-            self, "world", "camera_optical_frame", CAMERA_JOINT_NAMES,
-        )
-        self.block_manipulator = BlockManipulator(
-            tip_chain, camera_chain,
-        )
+        self.block_manipulator = BlockManipulator(tip_chain)
 
-        # ── Perception processor ──────────────────────────────────────
-        self.processor = BrainProcessor(
-            logger=self.logger,
-            get_t_func=self.get_t,
-        )
+        # ── Object processor ──────────────────────────────────────────
+        self.object_processor = ObjectProcessor(self.logger, self.get_t)
 
         # ── Block structure ───────────────────────────────────────────
         structure = None
@@ -127,6 +127,37 @@ class BrainNode(Node):
                 filename='src/legobuilder/assemblies/flower.json',
                 origin=np.array([0.3, 0.30, 0.0]),
                 roll=0.0,
+                logger=self.logger,
+            )
+
+        # ── Recovery handler ────────────────────────────────────────────
+        self.recovery_handler = RecoveryHandler(
+            send_ik_request_fn=self._send_ik_request,
+            structure=structure,
+            logger=self.logger,
+            max_retries=DIAGONAL_GRIP_MAX_RETRIES,
+        )
+
+        # ── Precompute manager ─────────────────────────────────────────
+        self.precompute_manager = PrecomputeManager(
+            send_ik_request_fn=self._send_ik_request,
+            structure=structure,
+            logger=self.logger,
+            enable_precompute=ENABLE_IK_PRECOMPUTE,
+        )
+
+        # ── Placement verifier ──────────────────────────────────────────
+        self.placement_verifier = None
+        if PLACEMENT_VERIFICATION and structure is not None:
+            self.placement_verifier = PlacementVerifier(
+                send_ik_request_fn=self._send_ik_request,
+                publish_trajectory_fn=self._publish_trajectory,
+                request_scan_fn=self._request_worldmap_scan,
+                request_detect_fn=self._request_worldmap_detect,
+                create_timer_fn=self.create_timer,
+                destroy_timer_fn=self.destroy_timer,
+                get_t_fn=self.get_t,
+                structure=structure,
                 logger=self.logger,
             )
 
@@ -144,6 +175,9 @@ class BrainNode(Node):
             ),
             structure=structure,
             logger=self.logger,
+            recovery_handler=self.recovery_handler,
+            precompute_manager=self.precompute_manager,
+            verifier=self.placement_verifier,
         )
 
         # ── Node online status ────────────────────────────────────────
@@ -156,6 +190,7 @@ class BrainNode(Node):
 
         # ── Joint state ───────────────────────────────────────────────
         self._current_q = None
+        self._joint_history = deque()
         self.create_subscription(
             JointState, '/joint_states',
             self._recv_joint_states, 1,
@@ -237,12 +272,27 @@ class BrainNode(Node):
         )
 
         # ── 3D World Mapping (scan triggering) ────────────────────────
+        from std_msgs.msg import Bool as BoolMsg
+        self.pub_pointcloud_rebuild = self.create_publisher(
+            BoolMsg, name + '/pointcloud_rebuild', 10,
+        )
         if EE_DEPTH_SCAN:
             self._scan_count = 0
-            self.pub_scan_request = self.create_publisher(
-                ScanRequestMsg, name + '/scan_request', 10,
+            self.pub_worldmap_scan = self.create_publisher(
+                ScanRequestMsg, name + '/worldmap_scan_request', 10,
             )
-            self.create_timer(SCAN_INTERVAL, self._scan_callback)
+            self.pub_worldmap_detect = self.create_publisher(
+                WorldmapDetectRequestMsg, name + '/worldmap_detect_request', 10,
+            )
+            self.create_timer(SCAN_INTERVAL, self._worldmap_scan_callback)
+
+        # ── Worldmap contour detections (for placement verification) ──
+        if PLACEMENT_VERIFICATION and EE_DEPTH_SCAN:
+            self.create_subscription(
+                ContourInfoArray,
+                'detector/worldmap_contours',
+                self._recv_worldmap_contours, 10,
+            )
 
         self.logger.info("Brain node initialized and running...")
 
@@ -355,38 +405,87 @@ class BrainNode(Node):
         """Cache current joint angles and forward to pipeline."""
         self._current_q = np.array(msg.position)
         self.pipeline._last_q = self._current_q
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        qd = np.array(msg.velocity)
+        self._joint_history.append((stamp, self._current_q, qd))
+        cutoff = stamp - JOINT_STATE_BUFFER_DURATION
+        while self._joint_history and self._joint_history[0][0] < cutoff:
+            self._joint_history.popleft()
 
     # ── 3D World Mapping ──────────────────────────────────────────────
 
-    def _scan_callback(self):
-        """Periodically publish a depth scan request."""
-        if (self.pipeline.executing_trajectory
-                or self._current_q is None):
+    def _signal_pointcloud_rebuild(self):
+        """Signal the detector to rebuild its cached PointCloud."""
+        from std_msgs.msg import Bool as BoolMsg
+        msg = BoolMsg()
+        msg.data = True
+        self.pub_pointcloud_rebuild.publish(msg)
+
+    def _worldmap_scan_callback(self):
+        """Periodically trigger the detector to integrate a depth scan."""
+        if self.pipeline.executing_trajectory:
             return
-        T_world_camera = self.block_manipulator.get_camera_transform(
-            self._current_q, recompute=True,
-        )
-        msg = ros_bridge.build_scan_request(
-            str(self._scan_count), T_world_camera,
-            self.clock.now().to_msg(),
-        )
-        self.pub_scan_request.publish(msg)
+        # Don't auto-scan during verification (verifier has its own timer)
+        if (self.pipeline._build_phase in ('verify', 'recovery')
+                and self.placement_verifier is not None
+                and self.placement_verifier.is_active):
+            return
+        msg = ScanRequestMsg()
+        msg.request_id = str(self._scan_count)
+        msg.header.stamp = self.clock.now().to_msg()
+        self.pub_worldmap_scan.publish(msg)
         self._scan_count += 1
+        self._signal_pointcloud_rebuild()
+
+    def _request_worldmap_scan(self):
+        """Request a single worldmap scan (injectable into verifier)."""
+        if not hasattr(self, 'pub_worldmap_scan'):
+            return
+        self._scan_count += 1
+        msg = ScanRequestMsg()
+        msg.request_id = str(self._scan_count)
+        msg.header.stamp = self.clock.now().to_msg()
+        self.pub_worldmap_scan.publish(msg)
+        self._signal_pointcloud_rebuild()
+
+    def _request_worldmap_detect(self, source: int = 0):
+        """Request worldmap contour detection (injectable into verifier).
+
+        source: WorldmapDetectRequestMsg.SOURCE_ACCUMULATED (0) or
+                WorldmapDetectRequestMsg.SOURCE_LATEST_SCAN (1)
+        """
+        if not hasattr(self, 'pub_worldmap_detect'):
+            return
+        msg = WorldmapDetectRequestMsg()
+        msg.source = source
+        self.pub_worldmap_detect.publish(msg)
+
+    def _recv_worldmap_contours(self, msg: ContourInfoArray):
+        """Forward worldmap contour detections to the verifier."""
+        if (self.placement_verifier is None
+                or not self.placement_verifier.is_active):
+            return
+
+        objects = ros_bridge.convert_contour_msgs_to_objects(
+            msg.contours, self.get_t(), self.logger,
+        )
+        self.placement_verifier.on_worldmap_detections(objects)
 
     # ── Pipeline callbacks ────────────────────────────────────────────
 
     def recv_trajectory_complete(self, msg: TrajectoryCompleteMsg):
         """Forward trajectory completion to the pipeline."""
         self.pipeline.on_trajectory_complete(msg.states_executed)
+        self._signal_pointcloud_rebuild()
 
     def recv_contours(self, msg: ContourInfoArray):
         """Run perception, publish visualization, delegate to pipeline."""
-        objects = self.processor.convert_contour_msgs_to_objects(
-            msg.contours,
+        objects = ros_bridge.convert_contour_msgs_to_objects(
+            msg.contours, self.get_t(), self.logger
         )
-        detected_objects = self.processor.process_objects(objects)
+        detected_objects = self.object_processor.process_contours(objects)
 
-        det_img = self.processor.object_processor.render_detections(
+        det_img = self.object_processor.render_detections(
             detected_objects,
         )
         self.pub_detections.publish(

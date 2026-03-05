@@ -7,48 +7,44 @@ and publishes detected contour info to the brain node.  Also manages
 checks via the external depth estimation server.
 """
 
-import cv2
-import numpy as np
-from pydantic import BaseModel
-from typing import Union
-from collections import defaultdict
-
 import rclpy
 import cv_bridge
+import numpy as np
 
-from rclpy.node         import Node
-from sensor_msgs.msg    import Image, PointCloud2, PointField
-from sensor_msgs_py      import point_cloud2 as pc2
-from geometry_msgs.msg  import Point, Pose, Quaternion
+from collections import deque
+from rclpy.node import Node
+from std_msgs.msg import Bool
+from sensor_msgs.msg import Image, JointState, PointCloud2
+from visualization_msgs.msg import MarkerArray
 
 from legobuilder.vision.detection import Detector, DetectorConfig
 from legobuilder.vision.world_map import WorldMap
+from legobuilder.vision import ros_bridge as det_ros_bridge
+from legobuilder.vision import grip_check_handler
+from legobuilder.kinematics.kinematic_chain import KinematicChain
+from legobuilder.kinematics.transform_utils import T_from_Rp
 from legobuilder.config import (
     HEARTBEAT_RATE, HEARTBEAT_TIMEOUT, WorldMapConfig,
     VISUAL_GRIP_CHECK, DEPTH_ANYTHING_MODEL_ID,
     DEPTH_SERVER_URL, TEST_GRIPPER,
+    ENABLE_POINTCLOUD_CACHING,
+    ENABLE_CAMERA_FUSION,
+    BLOCK_SIZE,
+    CAMERA_JOINT_NAMES,
+    JOINT_STATE_BUFFER_DURATION,
 )
 from legobuilder_interfaces.msg import (
-    ContourInfoMsg, ContourInfoArray, ScanRequestMsg,
+    ContourInfoArray, ScanRequestMsg,
     GripCheckRequestMsg, GripCheckResponseMsg,
+    WorldmapDetectRequestMsg,
 )
-from legobuilder.schemas import (
-    ContourInfo,
-    CircleContourInfo,
-    RectangleContourInfo,
-    Object, ObjectType,
-    Color
-)
-from std_msgs.msg import Header, Bool
-
-from sklearn.cluster import DBSCAN
 
 
 class DetectorNode(Node):
     """ROS 2 node wrapping the detection pipeline and 3D world map.
 
     Processes overhead camera images at frame rate, extracts block
-    contours via the :class:`Detector` pipeline, and publishes
+    contours via the Detector pipeline, and publishes
     ContourInfoArray messages for the brain node.  Also integrates
     end-effector depth camera point clouds into a probabilistic 3D
     world map and handles visual grip quality checks.
@@ -77,12 +73,6 @@ class DetectorNode(Node):
         Publisher for 3D point cloud map.
     """
 
-    red = (255, 0, 0)
-    green = (0, 255, 0)
-    blue = (0, 0, 255)
-    yellow = (255, 255, 0)
-    white = (255, 255, 255)
-
     # ── Lifecycle ──────────────────────────────────────────────────
 
     def __init__(self, name):
@@ -102,18 +92,17 @@ class DetectorNode(Node):
             detector_config=DetectorConfig(),
             logger=self.logger,
             clock=self.clock,
-            start_time=self.start_time
+            start_time=self.start_time,
         )
 
-        self.pubraw = self.create_publisher(Image, name+'/raw', 3)
+        self.pubraw = self.create_publisher(Image, name + '/raw', 3)
         self.pubann = self.create_publisher(
-            Image, name+'/annotated', 3)
-        # self.pubbin = self.create_publisher(Image, name+'/binary',    3)
+            Image, name + '/annotated', 3)
         self.pubseg = self.create_publisher(
-            Image, name+'/segmentations', 3)
+            Image, name + '/segmentations', 3)
 
         self.pub_contours = self.create_publisher(
-            ContourInfoArray, name+'/contour_info', 10)
+            ContourInfoArray, name + '/contour_info', 10)
 
         # ── Heartbeat ─────────────────────────────────────────────
         self.is_brain_online = False
@@ -135,33 +124,73 @@ class DetectorNode(Node):
 
         # Queue size 1: only process the most recent frame
         self.sub = self.create_subscription(
-            Image, '/image_raw', self.process, 1)
+            Image, '/image_raw', self.process_image_contours, 1
+        )
 
         # ── 3D World Mapping ──────────────────────────────────────
         self.world_map = WorldMap(
             WorldMapConfig(), logger=self.logger)
 
+        # Camera FK chain (4 DOFs: base, shoulder, elbow, wrist_tilt)
+        self._camera_chain = KinematicChain(
+            self, "world", "camera_optical_frame", CAMERA_JOINT_NAMES)
+
+        # Scan sync buffers
+        self._joint_history = deque()       # (stamp, q, qd)
+        self._depth_history = deque()       # (stamp, xyzrgb)
+        self._scan_count = 0
+
         self._ee_pointcloud = None
         self.create_subscription(
             PointCloud2, '/ee_cam/depth/points',
             self._recv_ee_pointcloud, 1)
-
         self.create_subscription(
-            ScanRequestMsg, 'brain/scan_request',
+            JointState, '/joint_states',
+            self._recv_joint_states, 1)
+        self.create_subscription(
+            ScanRequestMsg, 'brain/worldmap_scan_request',
             self._recv_scan_request, 10)
 
         self.pub_world_map = self.create_publisher(
             PointCloud2, name + '/world_map', 1)
+
+        # PointCloud caching (brain-triggered rebuild)
+        self._cached_pointcloud_msg = None
+        self._pointcloud_dirty = True
+        if ENABLE_POINTCLOUD_CACHING:
+            from std_msgs.msg import Bool as BoolMsg
+            self.create_subscription(
+                BoolMsg, 'brain/pointcloud_rebuild',
+                self._recv_pointcloud_rebuild, 10)
+
         from visualization_msgs.msg import Marker
         self.pub_world_bounds = self.create_publisher(
             Marker, name + '/world_bounds', 1)
 
-        # ── Visual Grip Check ─────────────────────────────────────
+        # ── Worldmap Contour Detection ───────────────────────────
+        self.pub_worldmap_markers = self.create_publisher(
+            MarkerArray, name + '/worldmap_markers', 1)
+        self.pub_worldmap_contours = self.create_publisher(
+            ContourInfoArray, name + '/worldmap_contours', 10)
+        self.create_subscription(
+            WorldmapDetectRequestMsg, 'brain/worldmap_detect_request',
+            self._recv_worldmap_detect_request, 10)
+
+        # Latest-scan-only world map for single-scan detection mode.
+        # Use confidence_threshold=-1 so single-observation voxels
+        # (log_odds = log_odds_prior = 0) pass the query filter.
+        latest_cfg = WorldMapConfig(confidence_threshold=-2.0)
+        self._latest_scan_map = WorldMap(latest_cfg, logger=self.logger)
+
+        # ── EE Camera ─────────────────────────────────────────────
         self._ee_color_frame = None
-        if VISUAL_GRIP_CHECK or TEST_GRIPPER:
+        if VISUAL_GRIP_CHECK or TEST_GRIPPER or ENABLE_CAMERA_FUSION:
             self.create_subscription(
                 Image, '/ee_cam/color/image_raw',
                 self._recv_ee_color, 1)
+
+        # ── Visual Grip Check ─────────────────────────────────────
+        if VISUAL_GRIP_CHECK or TEST_GRIPPER:
             self.create_subscription(
                 GripCheckRequestMsg, 'brain/grip_check_request',
                 self._recv_grip_check_request, 10)
@@ -225,269 +254,276 @@ class DetectorNode(Node):
                 self.logger.warn("Manipulator went offline")
                 self.is_manipulator_online = False
 
-    # ── Image Processing Callbacks ────────────────────────────────
+    # ── Image Processing Callback ─────────────────────────────────
 
-    def process(self, msg):
+    def process_image_contours(self, msg: Image):
         """Handle incoming camera frame: detect, annotate, and publish.
-
-        Runs the full detection pipeline, publishes contour info to the
-        brain, annotates the frame, and publishes raw/annotated/segmentation
-        images for visualization.
 
         Arguments
         ---------
         msg : Image
             ROS Image message from the overhead camera.
         """
-        self.logger.debug(
-            "[RECV /image_raw] frame processing started")
-        raw_frame, raw_frame_hsv = self.detector.process_img_msg(
-            msg)
+        self.logger.debug("[RECV /image_raw] frame processing started")
+        raw_frame, raw_frame_hsv = self.detector.process_img_msg(msg)
 
-        frame, contour_infos, segmentations = (
-            self.detector.perceive(msg))
+        contour_infos, segmentations = (
+            self.detector.perceive_from_image(raw_frame.copy(), raw_frame_hsv.copy())
+        )
 
-        contour_msg = self._create_contour_info_msg(contour_infos)
+        if ENABLE_CAMERA_FUSION:
+            self._run_camera_fusion(contour_infos)
+
+
+        contour_msg = det_ros_bridge.build_contour_info_array(contour_infos, self.clock.now().to_msg())
         self.pub_contours.publish(contour_msg)
         self.logger.debug(
             f"[PUB detector/contour_info]"
             f" n_contours={len(contour_infos)}"
         )
 
+        ann_frame = raw_frame.copy()
         for ci in contour_infos:
-            self.detector.draw_annotated_shape_contour(frame, ci)
+            self.detector.draw_annotated_shape_contour(ann_frame, ci)
 
-        self.pubraw.publish(
-            self.bridge.cv2_to_imgmsg(raw_frame, "rgb8"))
-        self.logger.debug("[PUB detector/raw]")
-
-        self.pubann.publish(
-            self.bridge.cv2_to_imgmsg(frame, "rgb8"))
-        self.logger.debug("[PUB detector/annotated]")
-
-        # Also publish the binary (black/white) image.
-        # binary = self.detector.filter_color(raw_frame_hsv, Color.ORANGE)
-        # self.pubbin.publish(self.bridge.cv2_to_imgmsg(binary))
-
-        self.pubseg.publish(
-            self.bridge.cv2_to_imgmsg(segmentations, "rgb8"))
-        self.logger.debug("[PUB detector/segmentations]")
-
-    # ── Message Serialisation ─────────────────────────────────────
-
-    def _create_contour_info_msg(
-        self, contour_infos: list[ContourInfo]
-    ) -> ContourInfoArray:
-        """Serialise ContourInfo list to a ContourInfoArray ROS message.
-
-        Arguments
-        ---------
-        contour_infos : list[ContourInfo]
-            Detected contours from the current frame.
-
-        Returns
-        -------
-        ContourInfoArray
-            ROS message ready for publishing.
-        """
-        msg = ContourInfoArray()
-        msg.header = Header()
-        msg.header.stamp = self.clock.now().to_msg()
-        msg.header.frame_id = 'world'
-
-        for ci in contour_infos:
-            contour_msg = ContourInfoMsg()
-            contour_msg.timestamp = ci.t
-            contour_msg.frame_idx = ci.frame_idx
-            contour_msg.color = ci.color.value
-
-            if ci.is_circle:
-                contour_msg.shape_type = ContourInfoMsg.CIRCLE
-                contour_msg.center_x = float(ci.center_xy[0])
-                contour_msg.center_y = float(ci.center_xy[1])
-                contour_msg.radius_px = ci.radius
-            elif ci.is_rectangle:
-                contour_msg.shape_type = ContourInfoMsg.RECTANGLE
-                contour_msg.center_x = float(ci.center_xy[0])
-                contour_msg.center_y = float(ci.center_xy[1])
-                contour_msg.length_px = int(ci.length)
-                contour_msg.width_px = int(ci.width)
-                contour_msg.angle = (
-                    float(ci.angle)
-                    if ci.angle is not None else 0.0)
-                if ci.quaternion is not None:
-                    contour_msg.quaternion = Quaternion(
-                        x=ci.quaternion[0],
-                        y=ci.quaternion[1],
-                        z=ci.quaternion[2],
-                        w=ci.quaternion[3]
-                    )
-                if ci.corner_xys is not None:
-                    contour_msg.corner_world_xs = [
-                        float(c[0]) for c in ci.corner_xys]
-                    contour_msg.corner_world_ys = [
-                        float(c[1]) for c in ci.corner_xys]
-            elif ci.is_square:
-                contour_msg.shape_type = ContourInfoMsg.SQUARE
-                contour_msg.center_x = float(ci.center_xy[0])
-                contour_msg.center_y = float(ci.center_xy[1])
-                contour_msg.length_px = int(ci.size)
-                contour_msg.width_px = int(ci.size)
-                contour_msg.angle = (
-                    float(ci.angle)
-                    if ci.angle is not None else 0.0)
-                if ci.quaternion is not None:
-                    contour_msg.quaternion = Quaternion(
-                        x=ci.quaternion[0],
-                        y=ci.quaternion[1],
-                        z=ci.quaternion[2],
-                        w=ci.quaternion[3]
-                    )
-                if ci.corner_xys is not None:
-                    contour_msg.corner_world_xs = [
-                        float(c[0]) for c in ci.corner_xys]
-                    contour_msg.corner_world_ys = [
-                        float(c[1]) for c in ci.corner_xys]
-
-            msg.contours.append(contour_msg)
-            # self.logger.info(f"Preparing contour info for {len(msg.contours)} contours")
-
-        return msg
+        self.pubraw.publish(self.bridge.cv2_to_imgmsg(raw_frame, "rgb8"))
+        self.pubann.publish(self.bridge.cv2_to_imgmsg(ann_frame, "rgb8"))
+        self.pubseg.publish(self.bridge.cv2_to_imgmsg(segmentations, "rgb8"))
 
     # ── 3D World Mapping Callbacks ────────────────────────────────
 
-    def _recv_ee_pointcloud(self, msg: PointCloud2):
-        """Cache the latest end-effector point cloud as Nx6 XYZRGB."""
-        xyz = pc2.read_points_numpy(
-            msg, field_names=('x', 'y', 'z'), skip_nans=True)
-        if xyz.size == 0:
+    def process_worldmap_contours(self):
+        """Run worldmap contour detection and publish results."""
+        if not self.world_map.has_data:
+            self.logger.info(
+                "[worldmap_contours] No world map data, skipping")
             return
 
-        # RealSense packs RGB as a float32 viewed as uint32: 0x00RRGGBB
-        rgb_packed = pc2.read_points_numpy(
-            msg, field_names=('rgb',), skip_nans=True)
-        rgb_uint32 = rgb_packed.view(np.uint32).reshape(-1)
-        r = ((rgb_uint32 >> 16) & 0xFF).astype(np.float64)
-        g = ((rgb_uint32 >> 8) & 0xFF).astype(np.float64)
-        b = (rgb_uint32 & 0xFF).astype(np.float64)
+        level_results = self.detector.perceive_from_worldmap(
+            self.world_map)
 
-        self._ee_pointcloud = np.column_stack((xyz, r, g, b))
-        self.logger.debug(
-            f"[RECV ee_pointcloud] {len(xyz)} points (XYZRGB)")
+        all_contour_infos = []
+        for _level, contour_infos in level_results:
+            all_contour_infos.extend(contour_infos)
+
+        self.logger.info(
+            f"[worldmap_contours] Detected {len(all_contour_infos)}"
+            f" blocks across {len(level_results)} levels")
+
+        stamp = self.clock.now().to_msg()
+
+        marker_array = det_ros_bridge.build_worldmap_marker_array(
+            level_results, BLOCK_SIZE, stamp)
+        self.pub_worldmap_markers.publish(marker_array)
+
+        contour_msg = det_ros_bridge.build_contour_info_array(
+            all_contour_infos, stamp)
+        self.pub_worldmap_contours.publish(contour_msg)
+
+    def _recv_worldmap_detect_request(self, msg: WorldmapDetectRequestMsg):
+        """Handle brain request to run worldmap contour detection."""
+        self.logger.info(
+            f"[RECV brain/worldmap_detect_request] source={msg.source}")
+        if msg.source == WorldmapDetectRequestMsg.SOURCE_LATEST_SCAN:
+            self._process_latest_scan_contours()
+        else:
+            self.process_worldmap_contours()
+
+    def _process_latest_scan_contours(self):
+        """Run contour detection on only the latest EE depth scan."""
+        # Build a fresh single-scan map from the latest depth/joint pair
+        pair = self._find_best_scan_pair()
+        if pair is None:
+            self.logger.info(
+                "[worldmap_contours/latest] No valid depth/joint pair")
+            return
+
+        xyzrgb, q, best_dt = pair
+        q_cam = q[:4]
+        self._camera_chain.fkin(q_cam)
+        T_world_camera = T_from_Rp(self._camera_chain.tip_rot, self._camera_chain.tip_pos)
+
+        self._latest_scan_map.reset()
+        self._latest_scan_map.integrate(xyzrgb[:, :3], xyzrgb[:, 3:6], T_world_camera)
+
+        if not self._latest_scan_map.has_data:
+            self.logger.info(
+                "[worldmap_contours] Latest scan map empty after integrate")
+            return
+
+        level_results = self.detector.perceive_from_worldmap(self._latest_scan_map)
+
+        all_contour_infos = []
+        for _level, contour_infos in level_results:
+            all_contour_infos.extend(contour_infos)
+
+        self.logger.info(
+            f"[worldmap_contours/latest] Detected {len(all_contour_infos)}"
+            f" blocks across {len(level_results)} levels")
+
+        stamp = self.clock.now().to_msg()
+
+        marker_array = det_ros_bridge.build_worldmap_marker_array(
+            level_results, BLOCK_SIZE, stamp)
+        self.pub_worldmap_markers.publish(marker_array)
+
+        contour_msg = det_ros_bridge.build_contour_info_array(
+            all_contour_infos, stamp)
+        self.pub_worldmap_contours.publish(contour_msg)
+
+    def _recv_joint_states(self, msg: JointState):
+        """Buffer joint state for scan sync matching."""
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        q = np.array(msg.position)
+        qd = np.array(msg.velocity)
+        self._joint_history.append((stamp, q, qd))
+        cutoff = stamp - JOINT_STATE_BUFFER_DURATION
+        while self._joint_history and self._joint_history[0][0] < cutoff:
+            self._joint_history.popleft()
+
+    def _recv_ee_pointcloud(self, msg: PointCloud2):
+        """Buffer end-effector point cloud for scan sync matching."""
+        result = det_ros_bridge.process_ee_pointcloud(
+            msg, self.logger)
+        if result is None:
+            return
+        xyzrgb, stamp_msg = result
+        self._ee_pointcloud = xyzrgb  # keep latest for grip check
+        stamp = stamp_msg.stamp.sec + stamp_msg.stamp.nanosec * 1e-9
+        self._depth_history.append((stamp, xyzrgb))
+        cutoff = stamp - JOINT_STATE_BUFFER_DURATION
+        while self._depth_history and self._depth_history[0][0] < cutoff:
+            self._depth_history.popleft()
 
     def _recv_scan_request(self, msg: ScanRequestMsg):
-        """Integrate cached depth frame into the world map.
+        """Integrate the best-matching depth/joint pair into the world map.
 
-        Uses the camera pose provided by the brain (computed via FK)
-        to transform the point cloud into world frame before integration.
-
-        Arguments
-        ---------
-        msg : ScanRequestMsg
-            Contains request_id and camera_to_world 4x4 transform.
+        The brain's scan request acts as a trigger.  The detector searches
+        its own depth and joint-state buffers for the freshest pair where
+        the arm was stationary, computes the camera FK, and integrates.
         """
-        if self._ee_pointcloud is None:
-            self.logger.warn(
-                f"[RECV brain/scan_request] id={msg.request_id}"
-                " -- no point cloud available, skipping"
-            )
+        pair = self._find_best_scan_pair()
+        if pair is None:
+            self.logger.debug(
+                f"[scan {msg.request_id}] no valid depth/joint pair")
             return
 
-        self.logger.debug(
-            f"[RECV brain/scan_request] id={msg.request_id}"
-            " -- integrating depth frame into world map..."
-        )
+        xyzrgb, q, best_dt = pair
 
-        T_world_camera = np.array(
-            msg.camera_to_world).reshape(4, 4)
-        points = self._ee_pointcloud[:, :3]
-        colors = self._ee_pointcloud[:, 3:6]
-        self.world_map.integrate(points, colors, T_world_camera)
+        # Camera FK at matched joint state
+        q_cam = q[:4]
+        self._camera_chain.fkin(q_cam)
+        T_world_camera = T_from_Rp(
+            self._camera_chain.tip_rot, self._camera_chain.tip_pos)
+
+        # Integrate
+        self.world_map.integrate(
+            xyzrgb[:, :3], xyzrgb[:, 3:6], T_world_camera)
+        self._scan_count += 1
+        self._pointcloud_dirty = True
+
+        self.logger.debug(
+            f"[scan {msg.request_id}] integrated (dt={best_dt:.3f}s)")
 
         if self.world_map.should_publish():
             self._publish_world_map()
-        self.logger.debug(
-            f"[RECV brain/scan_request] id={msg.request_id}"
-            f" -- integrated frame {self.world_map.frame_count}"
-        )
+
+    def _find_best_scan_pair(self):
+        """Find the best (depth, joint) pair from buffered data.
+
+        Iterates depth frames newest-first.  For each, finds the closest
+        joint state and applies velocity + cooldown gates.  Returns the
+        first valid match (freshest data that passed all gates), or None.
+
+        Returns
+        -------
+        tuple[np.ndarray, np.ndarray, float] or None
+            (xyzrgb, q, dt) on success, None if no valid pair exists.
+        """
+        if not self._depth_history or not self._joint_history:
+            return None
+
+        dt_threshold = WorldMapConfig.scan_sync_dt_threshold
+        vel_threshold = WorldMapConfig.scan_sync_velocity_threshold
+        cooldown = WorldMapConfig.scan_sync_cooldown_samples
+
+        for d_stamp, xyzrgb in reversed(self._depth_history):
+            # Find closest joint state to this depth frame
+            best_idx = None
+            best_dt = float('inf')
+            for i, (j_stamp, q, qd) in enumerate(self._joint_history):
+                dt = abs(j_stamp - d_stamp)
+                if dt < best_dt:
+                    best_dt = dt
+                    best_idx = i
+
+            if best_idx is None or best_dt > dt_threshold:
+                continue
+
+            _, q, qd = self._joint_history[best_idx]
+
+            # Velocity gate
+            if qd is not None and np.linalg.norm(qd) > vel_threshold:
+                continue
+
+            # Cooldown gate
+            start = max(0, best_idx - cooldown)
+            cooldown_ok = True
+            for i in range(start, best_idx):
+                _, _, qd_prev = self._joint_history[i]
+                if qd_prev is not None and np.linalg.norm(qd_prev) > vel_threshold:
+                    cooldown_ok = False
+                    break
+            if not cooldown_ok:
+                continue
+
+            return (xyzrgb, q, best_dt)
+
+        return None
+
+    def _recv_pointcloud_rebuild(self, msg):
+        """Mark PointCloud cache as dirty on brain rebuild signal."""
+        self._pointcloud_dirty = True
+        self.logger.debug("[RECV brain/pointcloud_rebuild]")
 
     # ── Publishing Helpers ────────────────────────────────────────
 
     def _publish_world_map(self):
         """Publish the accumulated 3D map as a PointCloud2 message."""
-        if not self.world_map.has_data:
-            return
-
-        msg = self.world_map.to_pointcloud2_msg(
-            stamp=self.clock.now().to_msg())
-        if msg is not None:
+        result = det_ros_bridge.build_world_map_msg(
+            self.world_map, self.clock.now().to_msg(),
+            ENABLE_POINTCLOUD_CACHING,
+            self._pointcloud_dirty,
+            self._cached_pointcloud_msg, self.logger)
+        if result is not None:
+            msg, self._cached_pointcloud_msg, self._pointcloud_dirty = result
             self.pub_world_map.publish(msg)
-            self.logger.debug(
-                f"[PUB detector/world_map] {msg.width} points"
-            )
-
         self._publish_world_bounds()
 
     def _publish_world_bounds(self):
-        """Publish workspace bounds as a wireframe annular cylinder Marker."""
-        import math
-        from visualization_msgs.msg import Marker
-        from geometry_msgs.msg import Point
-        from std_msgs.msg import ColorRGBA
+        """Publish workspace bounds as a wireframe Marker."""
+        marker = det_ros_bridge.build_world_bounds_marker(
+            self.world_map.config, self.clock.now().to_msg())
+        self.pub_world_bounds.publish(marker)
 
-        from legobuilder.config import INNER_RADIUS, OUTER_RADIUS
-        cfg = self.world_map.config
-        cx = float(cfg.workspace_base_xy[0])
-        cy = float(cfg.workspace_base_xy[1])
-        r_in = INNER_RADIUS
-        r_out = OUTER_RADIUS
-        z_lo = cfg.workspace_z_min
-        z_hi = cfg.workspace_z_max
+    # ── Camera Fusion ─────────────────────────────────────────────
 
-        m = Marker()
-        m.header.frame_id = 'world'
-        m.header.stamp = self.clock.now().to_msg()
-        m.ns = 'world_bounds'
-        m.id = 0
-        m.type = Marker.LINE_LIST
-        m.action = Marker.ADD
-        m.scale.x = 0.01
-        m.color = ColorRGBA(r=1.0, g=0.0, b=0.0, a=0.6)
-        m.pose.orientation.w = 1.0
+    def _run_camera_fusion(self, contour_infos):
+        """Fill detected block rectangles into the voxel store."""
+        from legobuilder.vision.profiling import TimingContext
+        from legobuilder.vision.fusion import contours_to_pointcloud
 
-        n_seg = 128
+        with TimingContext("camera_fusion", self.logger):
+            pts, colors = contours_to_pointcloud(
+                contour_infos,
+                z_height=BLOCK_SIZE,
+                voxel_resolution=self.world_map.config.voxel_resolution,
+            )
+            if len(pts) > 0:
+                self.world_map.integrate_world_points(pts, colors)
 
-        def arc_pts(radius, z):
-            """Return arc points clipped to x>0, y>0."""
-            pts = []
-            for i in range(n_seg):
-                angle = 2.0 * math.pi * i / n_seg
-                x = cx + radius * math.cos(angle)
-                y = cy + radius * math.sin(angle)
-                if x > 0.0 and y > 0.0:
-                    pts.append(Point(x=x, y=y, z=z))
-            return pts
-
-        for radius in (r_in, r_out):
-            for z in (z_lo, z_hi):
-                pts = arc_pts(radius, z)
-                for i in range(len(pts) - 1):
-                    m.points.append(pts[i])
-                    m.points.append(pts[i + 1])
-
-        n_vert = 24
-        for i in range(n_vert):
-            angle = 2.0 * math.pi * i / n_vert
-            for radius in (r_in, r_out):
-                x = cx + radius * math.cos(angle)
-                y = cy + radius * math.sin(angle)
-                if x > 0.0 and y > 0.0:
-                    m.points.append(
-                        Point(x=x, y=y, z=z_lo))
-                    m.points.append(
-                        Point(x=x, y=y, z=z_hi))
-
-        self.pub_world_bounds.publish(m)
+        self.logger.debug(
+            f"[FUSION] {len(pts)} overhead pts integrated")
 
     # ── Visual Grip Check Callbacks ───────────────────────────────
 
@@ -497,148 +533,12 @@ class DetectorNode(Node):
             msg, "rgb8")
 
     def _recv_grip_check_request(self, msg: GripCheckRequestMsg):
-        """Run depth estimation and grip analysis, publish result.
-
-        Arguments
-        ---------
-        msg : GripCheckRequestMsg
-            Contains request_id for correlation.
-        """
-        from legobuilder.vision.grip_analyzer import GripQuality
-
-        request_id = msg.request_id
-        self.logger.info(
-            f"[RECV brain/grip_check_request] id={request_id}")
-
-        response = GripCheckResponseMsg()
-        response.header.stamp = self.clock.now().to_msg()
-        response.request_id = request_id
-
-        if self._ee_color_frame is None:
-            self.logger.warn(
-                "No EE color frame available for grip check")
-            response.grip_quality = (
-                GripCheckResponseMsg.GRIP_NO_FRAME)
-            self.pub_grip_check_response.publish(response)
-            return
-
-        result, depth_map = self.detector.analyze_grip(
-            self._ee_color_frame, request_id=request_id)
-
-        response.grip_quality = int(result.quality)
-        response.diagonal_score = result.diagonal_score
-        response.height_score = result.height_score
+        """Run grip analysis and publish result."""
+        response = grip_check_handler.handle_grip_check_request(
+            msg.request_id, self._ee_color_frame,
+            self.detector, self.clock.now().to_msg(),
+            self.logger)
         self.pub_grip_check_response.publish(response)
-
-        self.logger.info(
-            f"[PUB detector/grip_check_response]"
-            f" id={request_id}"
-            f" quality={result.quality.name}"
-            f" diag={result.diagonal_score:.2f}"
-            f" height={result.height_score:.2f}"
-        )
-
-        # if TEST_GRIPPER and depth_map is not None:
-        #     self._show_grip_debug(depth_map, result)
-
-    # ── Debug Helpers ─────────────────────────────────────────────
-
-    def _show_grip_debug(self, depth_map, result):
-        """Show depth map with trapezoid overlays for grip debugging."""
-        import matplotlib
-        matplotlib.use('TkAgg')
-        import matplotlib.pyplot as plt
-        import matplotlib.patches as patches
-        from legobuilder.config import (
-            GRIP_TOP_FINGER_TRAP, GRIP_BLOCK_TRAP,
-            GRIP_BOTTOM_FINGER_TRAP,
-            GRIP_IMAGE_CROP_X, GRIP_COLUMN_STD_THRESHOLD,
-            GRIP_HIGH_THRESHOLD,
-        )
-
-        h, w = depth_map.shape
-        crop = GRIP_IMAGE_CROP_X
-        scale = 1.0 - crop
-
-        def to_cropped_pixels(trap):
-            """Convert normalised trap coords to cropped pixels."""
-            return [
-                ((x - crop) / scale * w, y * h)
-                for x, y in trap]
-
-        fig, ax = plt.subplots(1, 1, figsize=(8, 6))
-        ax.imshow(depth_map, cmap='gray')
-
-        for trap, color in [
-            (GRIP_TOP_FINGER_TRAP, 'blue'),
-            (GRIP_BLOCK_TRAP, 'green'),
-            (GRIP_BOTTOM_FINGER_TRAP, 'blue'),
-        ]:
-            pts = to_cropped_pixels(trap)
-            poly = patches.Polygon(
-                pts, closed=True, facecolor=color,
-                alpha=0.25, edgecolor=color, linewidth=1.5)
-            ax.add_patch(poly)
-
-        block_adj = [
-            ((x - crop) / scale, y)
-            for x, y in GRIP_BLOCK_TRAP]
-        block_xs = [x for x, y in block_adj]
-        x_min, x_max = min(block_xs), max(block_xs)
-        x_span = x_max - x_min
-        col_positions = np.linspace(
-            x_min - x_span * 0.5, x_max, 10)
-
-        tl, tr, br, bl = block_adj
-        for i, cx_pos in enumerate(col_positions):
-            dx_top = tr[0] - tl[0]
-            t_top = ((cx_pos - tl[0]) / dx_top
-                     if abs(dx_top) > 1e-9 else 0.5)
-            y_top = (tl[1]
-                     + np.clip(t_top, 0, 1) * (tr[1] - tl[1]))
-            dx_bot = br[0] - bl[0]
-            t_bot = ((cx_pos - bl[0]) / dx_bot
-                     if abs(dx_bot) > 1e-9 else 0.5)
-            y_bot = (bl[1]
-                     + np.clip(t_bot, 0, 1) * (br[1] - bl[1]))
-
-            px = cx_pos * w
-            py_top, py_bot = y_top * h, y_bot * h
-
-            if i < len(result.column_stds):
-                col_color = (
-                    'red'
-                    if result.column_stds[i]
-                    > GRIP_COLUMN_STD_THRESHOLD
-                    else 'lime')
-                label = f'{result.column_stds[i]:.1f}'
-            else:
-                col_color, label = 'yellow', '?'
-            ax.plot(
-                [px, px], [py_top, py_bot],
-                color=col_color, linewidth=2)
-            ax.text(
-                px, py_top - 5, label,
-                ha='center', va='bottom',
-                fontsize=7, color=col_color,
-                fontweight='bold')
-
-        stds_str = ', '.join(
-            f'{s:.1f}' for s in result.column_stds)
-        title = (
-            f"Quality: {result.quality.name}  |  "
-            f"High cols: {result.n_high_columns}/10\n"
-            f"Col stds: [{stds_str}]"
-            f"  (thresh={GRIP_COLUMN_STD_THRESHOLD})\n"
-            f"Height: {result.height_score:.2f}"
-            f"  (high_thresh={GRIP_HIGH_THRESHOLD})"
-        )
-        ax.set_title(
-            title, fontsize=10, fontfamily='monospace')
-        ax.set_axis_off()
-        plt.tight_layout()
-        plt.show(block=False)
-        plt.pause(0.1)
 
 
 def main(args=None):
