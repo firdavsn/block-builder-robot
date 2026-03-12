@@ -362,4 +362,65 @@ def build_worldmap_marker_array(
 
             marker_array.markers.append(m)
 
+            # Add smaller cylinder markers for face connections moving out of the faces of the block
+            for face in ci.face_conns_xyzs:
+                face_marker = Marker()
+                face_marker.header.frame_id = 'world'
+                face_marker.header.stamp = stamp
+                face_marker.ns = f'worldmap_blocks_faces'
+                face_marker.id = marker_id
+                marker_id += 1
+                face_marker.type = Marker.CYLINDER
+                face_marker.action = Marker.ADD
+                face_marker.pose.position = Point(
+                    x=float(face[0]),
+                    y=float(face[1]),
+                    z=float(face[2]),
+                )
+                # Make the orientation of the face marker move out of the block's face
+                # The cylinder's z axis should be 
+                face_marker.pose.orientation = m.pose.orientation
+                face_marker.scale.x = block_height * 0.5
+                face_marker.scale.y = block_height * 0.5
+                face_marker.scale.z = block_height * 0.1
+                face_marker.color = ColorRGBA(r=1.0, g=1.0, b=1.0, a=0.8)
+                marker_array.markers.append(face_marker)
+    return marker_array
+
+
+def build_grid_corner_markers(corners, block_height, stamp) -> MarkerArray:
+    """Build purple cylinder markers at each grid corner.
+
+    Arguments
+    ---------
+    corners : list[tuple[float, float]]
+        (x, y) positions of grid corners.
+    block_height : float
+        Cylinder height in meters.
+    stamp
+        ROS builtin_interfaces/Time message.
+
+    Returns
+    -------
+    MarkerArray
+        Array of CYLINDER markers for RViz visualization.
+    """
+    marker_array = MarkerArray()
+    for i, (cx, cy) in enumerate(corners):
+        m = Marker()
+        m.header.frame_id = 'world'
+        m.header.stamp = stamp
+        m.ns = 'grid_corners'
+        m.id = i
+        m.type = Marker.CYLINDER
+        m.action = Marker.ADD
+        m.pose.position.x = cx
+        m.pose.position.y = cy
+        m.pose.position.z = block_height / 2
+        m.pose.orientation.w = 1.0
+        m.scale.x = 0.01   # diameter (radius 0.005)
+        m.scale.y = 0.01
+        m.scale.z = block_height
+        m.color = ColorRGBA(r=0.5, g=0.0, b=0.5, a=0.8)
+        marker_array.markers.append(m)
     return marker_array

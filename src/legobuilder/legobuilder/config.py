@@ -8,10 +8,18 @@ and 3D world mapping.
 """
 
 import numpy as np
-from math import pi
+from math import pi, atan2
 from dataclasses import dataclass, field
 from legobuilder.schemas import ObjectType
 from legobuilder.vision.hsv_presets import HSV_PRESETS, Color
+
+def wrap_roll(angle: float) -> float:
+    """Wrap an angle to [-pi, pi] to match IK solver roll range."""
+    if angle > pi:
+        angle -= 2 * pi
+    elif angle < -pi:
+        angle += 2 * pi
+    return angle
 
 # ── Node Rates ──────────────────────────────────────────────────────
 MANIPULATOR_RATE = 100.0  # Hz
@@ -61,6 +69,36 @@ GRIPPER_PRISMATIC_OPEN_M   =  0.0
 GRIPPER_JOINT_INDEX = JOINT_NAMES.index("tip_slide")  # 5
 GRIP_FAILURE_POSITION_THRESHOLD = 0.05  # rad — within this of fully closed = empty
 
+# ── Idle chomp animation ────────────────────────────────────────────
+IDLE_CHOMP               = True  # enable/disable idle gripper animation
+IDLE_CHOMP_BURST_COUNT   = 4     # open/close cycles per burst
+IDLE_CHOMP_DURATION      = 0.3   # seconds for each open or close motion
+IDLE_CHOMP_PAUSE         = 5.0   # seconds between bursts
+IDLE_CHOMP_INITIAL_DELAY = 5.0   # seconds idle before first chomp starts
+
+def grip_check_roll(p: np.ndarray) -> float:
+    """Task-space roll that aligns gripper perpendicular to the arm.
+
+    Computes wrist_roll such that the gripper fingers are
+    perpendicular to the radial direction from the base motor.
+    The relationship is roll = -atan2(dy, dx) + pi/2 where
+    (dx, dy) is the vector from the base motor to the target.
+
+    Arguments
+    ---------
+    p : np.ndarray
+        3D target position [x, y, z].
+
+    Returns
+    -------
+    float
+        Task-space roll angle (radians).
+    """
+    return wrap_roll(
+        -atan2(p[1] - BASE_MOTOR_POS[1], p[0] - BASE_MOTOR_POS[0])
+        + pi / 2
+    )
+
 # Diagonal grip detection
 DIAGONAL_GRIP_MAX_RETRIES = 2
 
@@ -82,6 +120,13 @@ GRIP_HIGH_THRESHOLD = 15.0  # block protrudes above this = HIGH (CALIBRATE)
 
 # Brain timeout waiting for grip check response
 GRIP_CHECK_TIMEOUT = 3.0  # seconds
+
+GRIP_CONNECTION_DETECTION = False
+CONNECTION_DETECTION_TIMEOUT = 2.0   # seconds to wait for contour data
+CONNECTION_DETECTION_RADIUS = 0.2   # meters — FK radius to count blocks near gripper
+CONNECTION_DETECTION_POS = np.array([0.55, 0.7, 0.0]) # Detection position
+CONNECTION_DROP_HEIGHT = 0.20        # meters above table for drop
+CONNECTION_DETECTION_CELL_SIZE = 150  # pixels — block cell size when arm is at detection pose (closer to camera)
 
 
 def gripper_rad_to_meters(rad_value: float) -> float:
@@ -120,12 +165,30 @@ Q_READY = np.array([
     0, 0, pi/2, -0.785398, 0, GRIPPER_MOTOR_OPEN_RAD,
 ])
 
+Q_CONNECTION_CHECK = np.array([
+    0, 0, pi/2, pi/2, 0, GRIPPER_MOTOR_CLOSED_RAD,
+])
+
+# ── Block Separation ────────────────────────────────────────────────
+SEPARATION_TILT_HEIGHT = 0.1  # m above block to bring before tilting
+SEPARATION_TILT_ANGLE = pi / 3  # radians to tilt by before separating
+SEPARATION_INNER_THRESHOLD = 0.30  # m, radial distance below which we nudge outward
+SEPARATION_RADIAL_NUDGE = 0.05     # m, how far to move outward
+
 # ── Collision Detection & Recovery ──────────────────────────────────
 COLLISION_DETECTION = False
 POSITION_ERROR_THRESHOLD = 0.5  # radians
 VELOCITY_ERROR_THRESHOLD = 1.5  # rad/s
 EFFORT_ERROR_THRESHOLD = 3.0  # Nm
 COLLISION_WAIT_DURATION = 2.0  # seconds to wait after collision
+
+# ── Jerk Prevention Harness ────────────────────────────────────────
+JERK_PREVENTION = True  # toggleable like COLLISION_DETECTION
+JERK_THRESHOLD_RAD = 0.5  # joint-space norm threshold (rad)
+JERK_IGNORE_COUNT = 50  # consecutive bad ticks before smooth recovery (~0.5s at 100Hz)
+JERK_RECOVERY_DURATION = 2.0  # seconds for smooth trajectory to target
+
+LOOP_GAP_RECOVERY = False
 
 # ── Inverse Kinematics ──────────────────────────────────────────────
 IK_MAX_ITERATIONS = 10_000
@@ -146,12 +209,15 @@ STRIP_DIMS = {
 # ── Vision / Detection Settings ─────────────────────────────────────
 HSV_PRESET = 'night_2'
 HSV_LIMITS = HSV_PRESETS[HSV_PRESET]
+EE_CAM_HSV_LIMITS = HSV_PRESETS['depth_camera']
 
 # ArUco marker positions for perspective transform
+ARUCO_DX = 1.334 # Distance between aruco markers in meters in x direction
+ARUCO_DY = 0.679 # Distance between aruco markers in meters in y direction
 ARUCO_SETTINGS = {
     'tr': {
-        'cnt_x': 0.859,
-        'cnt_y': 0.3835,
+        'cnt_x': 0.17 + ARUCO_DX / 2,
+        'cnt_y': 0.022 + ARUCO_DY / 2,
     },
 }
 USE_MULTIPLE_PERSPECTIVES = False
@@ -159,7 +225,7 @@ USE_MULTIPLE_PERSPECTIVES = False
 USE_ERROR_MAP = True
 
 # Pixel-to-world coordinate offset (x, y) in meters
-PIXEL_TO_WORLD_OFFSET = (-0.03, -0.01)
+PIXEL_TO_WORLD_OFFSET = (-0.01, 0.01)
 # PIXEL_TO_WORLD_OFFSET = (-0.06, -0.02)
 # PIXEL_TO_WORLD_OFFSET = (0.0, 0.0)
 
@@ -184,7 +250,7 @@ WORLDMAP_CONTOUR_MIN_VOXELS = 3            # min voxels per level to consider oc
 WORLDMAP_MASK_SCALE = 1                    # upscale factor for voxel grid masks before morphological processing
 WORLDMAP_COLOR_HUES = {
     color: (limits[0, 0] + limits[0, 1]) / 2.0
-    for color, limits in HSV_LIMITS.items()
+    for color, limits in EE_CAM_HSV_LIMITS.items()
 }
 WORLDMAP_COLOR_HUES = {
     Color.GREEN: 80,
@@ -273,19 +339,47 @@ STABILITY_THRESHOLDS = {
 }
 
 # Presence/absence duration thresholds
-PRESENCE_DURATION_THRESHOLD = 0.2  # seconds
-ABSENCE_DURATION_TOLERANCE = 0.7  # seconds
+PRESENCE_DURATION_THRESHOLD = 0.5  # seconds
+ABSENCE_DURATION_TOLERANCE = 1.0  # seconds
 
 # Moving average smoothing window
 SMOOTHING_WINDOW_DURATION = 1.5  # seconds
 
+# ── Block Inventory ────────────────────────────────────────────────
+AVAILABLE_BLOCKS: dict[ObjectType, int] = {
+    ObjectType.GREEN_BLOCK: 14,
+    ObjectType.YELLOW_BLOCK: 14,
+    ObjectType.BLUE_BLOCK: 14,
+}
+
+# ── Grid Limits ───────────────────────────────────────────────────
+MAX_GRID_SIZE = {"length": 6, "width": 6, "height": 6}
+
 # ── Structure Build Demo ────────────────────────────────────────────
 STRUCTURE_BUILD_DEMO = True
+PLACEMENT_GRID_COORDS = np.array([
+    [0.362, 0.324],   # bl
+    [0.563, 0.324],   # br
+    [0.362, 0.525],   # tl
+    [0.563, 0.525],   # tr
+])
+GRID_CENTER_XY = (
+    sum(c[0] for c in PLACEMENT_GRID_COORDS) / len(PLACEMENT_GRID_COORDS),
+    sum(c[1] for c in PLACEMENT_GRID_COORDS) / len(PLACEMENT_GRID_COORDS),
+)
+
+GRID_PLACEMENT = True   # If true, specify origin via grid index, else by (x,y)
+
+
+# Purple HSV range for overhead camera
+OVERHEAD_PURPLE_HSV = np.array([[120, 145], [146, 255], [120, 255]])
+PLACEMENT_PUSH = False
 
 # ── Placement Verification ─────────────────────────────────────
+SHOW_LEVEL_SEGMENTATIONS_VISUALIZATION = False
 PLACEMENT_VERIFICATION = True
-VERIFY_SCAN_HEIGHT = 0.25               # m above target block for EE camera
-VERIFY_SCAN_DWELL_TIME = 1.5            # seconds stationary for scan integration
+VERIFY_SCAN_HEIGHT = 0.50              # m above target block for EE camera
+VERIFY_SCAN_DWELL_TIME = 3.0           # seconds stationary for scan integration
 VERIFY_SCAN_INTERVAL = 0.3              # seconds between scan requests during dwell
 VERIFY_DETECT_TIMEOUT = 3.0             # seconds to wait for detect response
 VERIFY_POSITION_TOLERANCE = BLOCK_SIZE / 2  # ~17mm for position match
@@ -293,17 +387,21 @@ VERIFY_MIN_ORIGIN_VOTES = 2             # min matched blocks to update origin
 MAX_PLACEMENT_VERIFY_RETRIES = 2
 MAX_VERIFY_GRIP_RETRIES = 2             # max recovery grasp retries on grip failure
 VERIFY_MOVE_DURATION = 2.0              # seconds for verification movements
-ORBIT_SCAN_POSITIONS = 2
-ORBIT_SCAN_RADIUS = 0.05               # m lateral offset from target
-ORBIT_SCAN_HEIGHT = 0.25               # m above target for orbit viewpoints
+ORBIT_SCAN_POSITIONS = 3
+ORBIT_SCAN_RADIUS = 0.05             # m lateral offset from target
+ORBIT_SCAN_HEIGHT = 0.50              # m above target for orbit viewpoints
 ORBIT_SCAN_DWELL_TIME = 1.0            # seconds at each orbit position
 VERIFY_SCAN_TILT = -3 * pi / 4         # tilt that makes EE camera face straight down
-VERIFY_SCAN_SOURCE = 0  # 0 = accumulated worldmap, 1 = latest scan worldmap
+VERIFY_SCAN_SOURCE = 1  # 0 = accumulated worldmap, 1 = latest scan worldmap
+VERIFY_TARGET_CENTERED = False  # True = scan/orbit around target block, False = grid center
 ENABLE_IK_PRECOMPUTE = True  # Speculative IK for next queued object
 EE_DEPTH_SCAN = True  # end-effector depth camera world mapping
 ENABLE_POINTCLOUD_CACHING = False  # off preserves current rebuild-every-scan behavior
 ENABLE_CAMERA_FUSION = False  # cross-validate overhead + EE camera detections
 RECORD_BAG = False
+PUBLISH_DETECTOR_IMAGES = True
+PUBLISH_DETECTOR_POINTCLOUDS = True
+LOW_COMPUTE_MODE = False
 
 PILE_X_MIN = 0.76  # blocks with center x > this are in the pickup pile
 MAX_PENDING_OBJECTS = 1
@@ -320,11 +418,70 @@ ARM_OCCLUSION_RADII = {
     'tip_slide':  0.050,  # gripper base (100 mm wide / 2)
 }
 
+BLOCK_TOP_OFFSET = 0.01
+PICK_Z = 3 * BLOCK_SIZE / 4 + BLOCK_TOP_OFFSET # Small offset to pick from the top
+PICK_Z_CLEARING = BLOCK_SIZE / 2 + BLOCK_TOP_OFFSET  # ~34mm, grips at block midpoint for firmer hold
+PICK_TILT = -pi          # gripper pointing straight down
 # ── Gravity Compensation ────────────────────────────────────────────
 STARTUP_GRAV_DURATION = 5.0  # seconds
 TEST_GRAVITY = False
 TEST_GRIPPER = False
 TEST_GRIPPER_EFFORT = -1.0  # Nm, constant closing effort (CALIBRATE)
+
+
+# ── Calibration ────────────────────────────────────────────
+CALIBRATE_Z = False # Whether to produce a z error map before building structure
+CALIBRATE_XY = False # Whether to produce an xy error map before building structure
+USE_EXISTING_XY_CALIBRATIONS = True  # If CALIBRATE_XY is False, load xy_calibrations.csv instead of offsets_default.csv
+CALIBRATE_GRID_COORDS = False        # detect grid corners from overhead camera at startup
+
+# XY-calibration grid: sweep X and Y across the reachable workspace at a
+# fixed safe height with the wrist pointing straight down.
+CALIBRATE_XY_POSES = []
+_xy_height = 0.05                       # fixed z for all xy-cal poses
+_xy_tilt = -3 / 4 * pi                  # EE camera facing straight down
+_xy_steps = [
+    (0.3, 0.3),
+    (0.3, 0.5),
+    (0.6, 0.3),
+    (0.6, 0.6),
+    (0.75, 0.45),
+    (0.75, 0.65),
+    (0.9, 0.3),
+    (0.9, 0.6),
+    (1.2, 0.3),
+    (1.2, 0.6)
+]
+for (_x, _y)in _xy_steps:
+    _r = np.sqrt((_x - BASE_MOTOR_POS[0])**2 + (_y - BASE_MOTOR_POS[1])**2)
+    if INNER_RADIUS <= _r <= OUTER_RADIUS:
+        p = np.array([_x, _y, _xy_height])
+        CALIBRATE_XY_POSES.append(
+            (p, np.array([_xy_tilt, grip_check_roll(p)]))
+        )
+        
+CALIBRATE_MOVE_DURATION = 4.0      # seconds for arm movements
+CALIBRATE_WAIT_DURATION = 2.0      # seconds to dwell at scan position
+CALIBRATE_SAFE_HEIGHT = 0.25       # meters — intermediate Z to lift to between moves
+
+# Define sequence of (position, orientation) tuples for z-calibration at startup.
+# These are converted to ManipulatorState objects in calibration.py to avoid
+# circular imports (config → block_manipulator → kinematic_chain → config).
+CALIBRATE_Z_POSES = []
+_layers = 2     # number of z-height layers to sample
+_samples = 4
+# number of radial (y) positions per layer
+_p0 = np.array([0.765, 0.45, 0.05]) # starting pos: arm is right in front of base motor
+_dp = (0.66 - 0.37) / (_samples - 1) # step size in y to sweep from near (0.37m) to far reach (0.66m)
+_dh = 0.1 # each layer is _dh m higher than previous
+for _i in range(_layers):
+    for _j in range(_samples):
+        _p = _p0 + np.array([0, _j * _dp, _i * _dh + .08])
+        CALIBRATE_Z_POSES.append((_p.copy(), np.array([-3/4 * pi, 0]))) # have camera point ~straight down
+
+XY_CAL_ROI_RADIUS_PX = 200  # pixel radius of circular ROI mask for blue circle detection
+OVERHEAD_CAM_POS = (0.829, 0.33, 1.05)  # overhead camera world position (x, y, z) in metres
+XY_CAL_SCAN_TIMEOUT = 3.0   # seconds to wait for blue circle detection before skipping pose
 
 # ── 3D World Mapping ────────────────────────────────────────────────
 
@@ -424,9 +581,9 @@ class WorldMapConfig:
     workspace_z_max: float = 0.4
 
     log_odds_prior: float = 0
-    log_odds_hit: float = 1.0
+    log_odds_hit: float = 4.0
     log_odds_miss: float = -0.2
-    log_odds_max: float = 4
+    log_odds_max: float = float('inf')
     log_odds_min: float = -2
 
     obs_count_max: int = 20
@@ -444,7 +601,7 @@ class WorldMapConfig:
     camera_hfov: float = 1.21  # 69.4 deg
     camera_vfov: float = 0.74  # 42.5 deg
 
-    z_remainder_threshold: float = 5.0  # in voxel units (m / voxel_resolution)
+    z_remainder_threshold: float = float('inf')  # in voxel units (m / voxel_resolution)
 
     max_voxels: int = 100_000
     
@@ -458,7 +615,7 @@ class WorldMapConfig:
     kalman_process_noise: float = 1e-8       # Q: very low for static scene (blocks don't move)
     kalman_measurement_noise: float = 9e-6   # R: ~3mm std per axis (RealSense at 0.3-0.6m)
 
-SCAN_INTERVAL = 1.0  # seconds between map scans
+PERPETUAL_SCAN_INTERVAL = 0.1  # seconds between map scans; None don't do a perpetual worldmap scan (intuitively)
 JOINT_STATE_BUFFER_DURATION = 1.0  # seconds of joint history for scan sync
 
 # Trapezoid ROI corners (normalized) for grip analysis

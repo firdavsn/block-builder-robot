@@ -337,9 +337,9 @@ class Object(BaseModel):
     center_xyz: tuple[float, float, float]
     angle: float = None
     corner_xys: list[tuple[float, float]]
-    corner_uvs: list[tuple[int, int]]
+    corner_uvs: list[tuple[int, int]] = None
     # corner_conns: Optional[list[bool]] = None
-    face_conns_xyzs: list[tuple[float, float, float]]
+    face_conns_xyzs: list[tuple[float, float, float]] = None
     quaternion: tuple[float, float, float, float] = None
     obj_label: Optional[int] = None
     contour_info: Optional[ContourInfo] = None

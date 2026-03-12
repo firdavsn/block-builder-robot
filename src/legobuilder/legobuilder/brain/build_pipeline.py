@@ -18,6 +18,7 @@ from legobuilder.brain.ros_bridge import apply_ik_solutions
 from legobuilder.schemas import ObjectType, Object
 
 from legobuilder.config import (
+    CONNECTION_DETECTION_CELL_SIZE,
     Q_READY,
     JOINT_NAMES,
     DURATION,
@@ -27,12 +28,29 @@ from legobuilder.config import (
     GRIP_FAILURE_RECOVERY,
     VISUAL_GRIP_CHECK,
     PLACEMENT_VERIFICATION,
+    GRIP_CONNECTION_DETECTION,
+    CONNECTION_DETECTION_TIMEOUT,
+    CONNECTION_DETECTION_RADIUS,
+    CONNECTION_DROP_HEIGHT,
+    GRIPPER_MOTOR_CLOSED_RAD,
+    IDLE_CHOMP,
+    IDLE_CHOMP_BURST_COUNT,
+    IDLE_CHOMP_DURATION,
+    IDLE_CHOMP_PAUSE,
+    IDLE_CHOMP_INITIAL_DELAY,
+    GRIPPER_JOINT_INDEX,
+    GRIPPER_MOTOR_OPEN_RAD,
+    Q_CONNECTION_CHECK,
+    PICK_TILT,
+    CONNECTION_DETECTION_POS
 )
 
 from legobuilder_interfaces.msg import (
     IKRequestMsg,
     TrajectoryCommandMsg,
 )
+
+MAX_CELL_REQUEUES = 2
 
 
 class BuildPipeline:
@@ -70,6 +88,7 @@ class BuildPipeline:
         destroy_timer_fn: Callable[[object], None],
         get_t_fn: Callable[[], float],
         fkin_all_fn: Callable[[np.ndarray], dict],
+        publish_connection_detection_fn: Callable[[bool], None],
         # --- Domain objects ---
         structure: Optional[BlockStructure],
         logger,
@@ -111,6 +130,7 @@ class BuildPipeline:
         self._destroy_timer = destroy_timer_fn
         self._get_t = get_t_fn
         self._fkin_all = fkin_all_fn
+        self._publish_connection_detection = publish_connection_detection_fn
 
         self.structure = structure
         self.logger = logger
@@ -126,6 +146,7 @@ class BuildPipeline:
         self._pickup_context: dict | None = None
         self.pending_placement: ObjectType | None = None
 
+        self._cell_failure_counts: dict[tuple, int] = {}
         self._last_q: np.ndarray | None = None
 
         self._primary_ik_id: str | None = None
@@ -134,6 +155,83 @@ class BuildPipeline:
         self._grip_check_counter: int = 0
         self._pending_grip_check_id: str | None = None
         self._grip_check_timer = None
+        self.requesting_contours: bool = False
+        self._connection_detection_timer = None
+
+        self._idle_since: float | None = None
+        self._idle_chomp_timer = None
+
+    # ── Idle chomp animation ──────────────────────────────────────────
+
+    def _mark_idle(self) -> None:
+        """Track idle state; start chomp animation after initial delay."""
+        if not IDLE_CHOMP:
+            return
+        if self._idle_since is None:
+            self._idle_since = self._get_t()
+            return
+
+        elapsed = self._get_t() - self._idle_since
+        if elapsed >= IDLE_CHOMP_INITIAL_DELAY and self._idle_chomp_timer is None:
+            self._start_idle_chomp()
+
+    def _cancel_idle_chomp(self) -> None:
+        """Stop the idle chomp animation if active."""
+        self._idle_since = None
+        if self._idle_chomp_timer is not None:
+            self._destroy_timer(self._idle_chomp_timer)
+            self._idle_chomp_timer = None
+
+    def _start_idle_chomp(self) -> None:
+        """Go to Q_READY and start the repeating chomp timer."""
+        self.logger.info(f"_start_idle_chomp")
+        ready_state = ManipulatorState(q=Q_READY.copy())
+        states = [
+            TrajectoryState(final_state=ready_state, min_duration=DURATION)
+        ]
+        for _ in range(IDLE_CHOMP_BURST_COUNT):
+            q_closed = Q_READY.copy()
+            q_closed[GRIPPER_JOINT_INDEX] = GRIPPER_MOTOR_CLOSED_RAD
+            states.append(TrajectoryState(
+                final_state=ManipulatorState(q=q_closed, gripper_open=False),
+                min_duration=IDLE_CHOMP_DURATION,
+            ))
+            q_open = Q_READY.copy()
+            q_open[GRIPPER_JOINT_INDEX] = GRIPPER_MOTOR_OPEN_RAD
+            states.append(TrajectoryState(
+                final_state=ManipulatorState(q=q_open, gripper_open=True),
+                min_duration=IDLE_CHOMP_DURATION,
+            ))
+        self._publish_trajectory(
+            states,
+            TrajectoryCommandMsg.COMMAND_REPLACE,
+        )
+        
+        burst_period = (
+            IDLE_CHOMP_BURST_COUNT * 2 * IDLE_CHOMP_DURATION
+            + IDLE_CHOMP_PAUSE
+        )
+        self._idle_chomp_timer = self._create_timer(
+            burst_period, self._publish_chomp_burst,
+        )
+
+    def _publish_chomp_burst(self) -> None:
+        """Publish one burst of open/close gripper states at Q_READY."""
+        states = []
+        for _ in range(IDLE_CHOMP_BURST_COUNT):
+            q_closed = Q_READY.copy()
+            q_closed[GRIPPER_JOINT_INDEX] = GRIPPER_MOTOR_CLOSED_RAD
+            states.append(TrajectoryState(
+                final_state=ManipulatorState(q=q_closed, gripper_open=False),
+                min_duration=IDLE_CHOMP_DURATION,
+            ))
+            q_open = Q_READY.copy()
+            q_open[GRIPPER_JOINT_INDEX] = GRIPPER_MOTOR_OPEN_RAD
+            states.append(TrajectoryState(
+                final_state=ManipulatorState(q=q_open, gripper_open=True),
+                min_duration=IDLE_CHOMP_DURATION,
+            ))
+        self._publish_trajectory(states, TrajectoryCommandMsg.COMMAND_REPLACE)
 
     # ── Detection entry point ─────────────────────────────────────────
 
@@ -167,6 +265,8 @@ class BuildPipeline:
                 self._precompute_manager.validate_queue(
                     [], self.is_in_occlusion_zone,
                 )
+            elif not self.executing_trajectory:
+                self._mark_idle()
             return
 
         if self.structure is None:
@@ -184,9 +284,11 @@ class BuildPipeline:
                 )
         else:
             if not detected_pile:
+                self._mark_idle()
                 return
 
-            self.logger.info(
+            self._cancel_idle_chomp()
+            self.logger.debug(
                 f"Detected {len(detected_pile)} pile blocks"
             )
             type_counts = defaultdict(int)
@@ -248,7 +350,7 @@ class BuildPipeline:
             )
             self.compute_occlusion_footprint(grasp_states)
 
-            self.logger.info(
+            self.logger.debug(
                 f"Grasp phase (precomputed): published "
                 f"{len(grasp_states)} states"
             )
@@ -272,7 +374,7 @@ class BuildPipeline:
         if obj in self._precompute_manager.pending_objects:
             self._precompute_manager.pending_objects.remove(obj)
 
-        self.logger.info(
+        self.logger.debug(
             f"Processing {obj.obj_type.name}"
             f" at ({obj.center_xyz[0]:.3f},"
             f" {obj.center_xyz[1]:.3f})"
@@ -314,12 +416,36 @@ class BuildPipeline:
 
         if self._build_phase == 'grasp':
             self.on_grasp_complete()
+        elif self._build_phase == 'grip_connection_detection':
+            self.run_connection_detection_check()
         elif self._build_phase == 'approach':
             self.on_approach_complete()
         elif self._build_phase == 'place':
             self.on_place_complete()
         elif self._build_phase == 'verify':
             self._verifier.on_trajectory_complete()
+        elif self._build_phase == 'clearing_drop':
+            self._pickup_context = None
+            self._build_phase = None
+            recovery_states = self._build_recovery_states(self._last_q)
+            self._publish_trajectory(
+                recovery_states, TrajectoryCommandMsg.COMMAND_REPLACE,
+            )
+            self.executing_trajectory = True
+            self.logger.info(
+                "Clearing drop complete, returning to Q_READY for rescan"
+            )
+        elif self._build_phase == 'connection_drop':
+            self._pickup_context = None
+            self._build_phase = None
+            recovery_states = self._build_recovery_states(self._last_q)
+            self._publish_trajectory(
+                recovery_states, TrajectoryCommandMsg.COMMAND_REPLACE,
+            )
+            self.executing_trajectory = True
+            self.logger.info(
+                "Connection drop complete, returning to Q_READY for rescan"
+            )
         else:
             self.process_next_object()
 
@@ -328,10 +454,16 @@ class BuildPipeline:
     def on_grasp_complete(self) -> None:
         """Handle grasp phase completion.
 
-        If visual grip checking is enabled, sends a grip check
-        request and waits for a response (or timeout).  Otherwise,
-        proceeds directly to the approach phase.
+        If this was a clearing grasp, drops the block and returns
+        to idle for rescan.  Otherwise, if visual grip checking is
+        enabled, sends a grip check request.  Otherwise, proceeds
+        directly to the approach phase.
         """
+        ctx = self._pickup_context
+        if ctx and ctx.get('clearing'):
+            self._complete_clearing_drop()
+            return
+
         if VISUAL_GRIP_CHECK:
             request_id = self._request_grip_check()
             if request_id is not None:
@@ -346,7 +478,68 @@ class BuildPipeline:
                 )
                 return
 
-        self.proceed_to_approach()
+        if GRIP_CONNECTION_DETECTION:
+            self.proceed_to_connection_detection()
+        else:
+            self.proceed_to_approach()
+
+    def _complete_clearing_drop(self) -> None:
+        """Drop a cleared neighbor block away from other detected blocks."""
+        self.logger.info(
+            "Clearing drop: releasing block and returning to Q_READY"
+        )
+
+        from legobuilder.config import grip_check_roll as get_grip_check_roll
+        p_pick = self._pickup_context['p_pick']
+        detected_objects = self._pickup_context.get('detected_objects') or []
+
+        # Find drop position that maximizes distance from nearest detected block
+        best_drop_xy = p_pick[:2].copy()
+        max_min_dist = 0.0
+        candidates = [
+            p_pick[:2] + np.array([0.05, 0]),
+            p_pick[:2] + np.array([-0.05, 0]),
+            p_pick[:2] + np.array([0, 0.05]),
+            p_pick[:2] + np.array([0, -0.05]),
+        ]
+        for cand in candidates:
+            if cand[0] <= 0 or cand[1] <= 0:
+                continue
+            min_dist = float('inf')
+            for det_obj in detected_objects:
+                d = np.linalg.norm(cand - np.array(det_obj.center_xyz[:2]))
+                min_dist = min(min_dist, d)
+            if min_dist > max_min_dist:
+                max_min_dist = min_dist
+                best_drop_xy = cand
+
+        drop_p = np.array([best_drop_xy[0], best_drop_xy[1], 0.1])
+        drop_o = np.array([
+            -np.pi * 3 / 4,  # PICK_TILT + pi/4 (matches lift state)
+            get_grip_check_roll(drop_p),
+        ])
+
+        drop_states = [
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=drop_p,
+                    o=drop_o,
+                    gripper_open=True,
+                ),
+                min_duration=0.5,
+                delay_before=0.3,
+            ),
+        ]
+
+        request_id = self._send_ik_request(
+            drop_states, IKRequestMsg.REQUEST_PRIMARY,
+        )
+        self._primary_ik_id = request_id
+        self._primary_ik_data = {
+            'trajectory_states': drop_states,
+            'phase': 'clearing_drop',
+        }
+        self._build_phase = 'clearing_drop'
 
     def on_grip_check_response(
         self,
@@ -395,7 +588,7 @@ class BuildPipeline:
             self._destroy_timer(self._grip_check_timer)
             self._grip_check_timer = None
 
-        self.logger.info(
+        self.logger.debug(
             f"Grip check response: quality={quality} "
             f"diag={diagonal_score:.2f} height={height_score:.2f}"
         )
@@ -405,7 +598,10 @@ class BuildPipeline:
                 "No EE frame for visual grip check, "
                 "proceeding anyway"
             )
-            self.proceed_to_approach()
+            if GRIP_CONNECTION_DETECTION:
+                self.proceed_to_connection_detection()
+            else:
+                self.proceed_to_approach()
             return
 
         if quality == GRIP_LOW:
@@ -423,7 +619,10 @@ class BuildPipeline:
             )
             return
 
-        self.proceed_to_approach()
+        if GRIP_CONNECTION_DETECTION:
+            self.proceed_to_connection_detection()
+        else:
+            self.proceed_to_approach()
 
     def on_grip_check_timeout(self) -> None:
         """Timer callback: visual grip check timed out."""
@@ -437,7 +636,193 @@ class BuildPipeline:
             self._grip_check_timer.cancel()
             self._destroy_timer(self._grip_check_timer)
             self._grip_check_timer = None
+        if GRIP_CONNECTION_DETECTION:
+            self.proceed_to_connection_detection()
+        else:
+            self.proceed_to_approach()
+
+    # -- Intermediary Phase -- Grip connection detection before approach --
+
+    def proceed_to_connection_detection(self) -> None:
+        """Send trajectory to detection pose for grip connection check."""
+        self._build_phase = 'grip_connection_detection'
+        state_q = Q_CONNECTION_CHECK.copy()
+        states = [
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    q=state_q,
+                    qd=np.zeros_like(state_q),
+                ),
+                min_duration=DURATION / 2,
+            ),
+        ]
+
+        self._publish_trajectory(
+            states,
+            TrajectoryCommandMsg.COMMAND_REPLACE,
+        )
+        self.executing_trajectory = True
+
+    def run_connection_detection_check(self) -> None:
+        """Start listening for contours after reaching detection pose."""
+        self.logger.info(
+            "Running grip connection detection check"
+        )
+        self._publish_connection_detection(True)
+        self.requesting_contours = True
+        self._connection_detection_timer = self._create_timer(
+            CONNECTION_DETECTION_TIMEOUT,
+            self._on_connection_detection_timeout,
+        )
+
+    def receive_contours(self, contours) -> None:
+        """Inspect overhead camera contours for connected blocks near gripper.
+
+        Arguments
+        ---------
+        contours : list[ContourInfoMsg]
+            Raw contour messages from the detector.
+        """
+        if not self.requesting_contours:
+            return
+
+        # Ensure that there are no contours with sizes less than the CELL_SIZE
+        for contour in contours:
+            if not contour.is_square:
+                continue
+            if contour.size_px < CONNECTION_DETECTION_CELL_SIZE:
+                self.logger.warn("Detected contour too small for reliable connection detection, continuing requesting")
+                # Continue requesting
+                return
+
+        self.requesting_contours = False
+        self._publish_connection_detection(False)
+        if self._connection_detection_timer is not None:
+            self._connection_detection_timer.cancel()
+            self._destroy_timer(self._connection_detection_timer)
+            self._connection_detection_timer = None
+
+        # Count SQUARE contours near the gripper
+        nearby_count = 0
+        for c in contours:
+            if not c.is_square:
+                continue
+            dx = c.center_x - CONNECTION_DETECTION_POS[0]
+            dy = c.center_y - CONNECTION_DETECTION_POS[1]
+            if (dx * dx + dy * dy) <= CONNECTION_DETECTION_RADIUS ** 2:
+                self.logger.info(f"Detected square contour at {c.center_x:.3f}, {c.center_y:.3f}")
+                nearby_count += 1
+
+        self.logger.info(
+            f"Connection detection: {nearby_count} block(s) near gripper"
+        )
+
+        if nearby_count > 1:
+            self._complete_connection_drop(contours)
+        else:
+            self.proceed_to_approach()
+
+    def _on_connection_detection_timeout(self) -> None:
+        """Handle timeout waiting for contour data — proceed (fail-open)."""
+        self.logger.warn(
+            "Connection detection timed out, proceeding to approach"
+        )
+        self.requesting_contours = False
+        self._publish_connection_detection(False)
+        if self._connection_detection_timer is not None:
+            self._connection_detection_timer.cancel()
+            self._destroy_timer(self._connection_detection_timer)
+            self._connection_detection_timer = None
         self.proceed_to_approach()
+
+    def _complete_connection_drop(self, contours) -> None:
+        """Drop connected blocks near the original pickup position.
+
+        Follows the same pattern as ``_complete_clearing_drop``.
+
+        Arguments
+        ---------
+        contours : list[ContourInfoMsg]
+            Raw contour messages used for clearance calculation.
+        """
+        from legobuilder.config import grip_check_roll as get_grip_check_roll
+
+        self.logger.info(
+            "Connected blocks detected, dropping near pickup"
+        )
+
+        p_pick = self._pickup_context['p_pick']
+
+        # Gather detected block positions from contours for clearance
+        SHAPE_SQUARE = 2
+        detected_positions = []
+        for c in contours:
+            if c.shape_type == SHAPE_SQUARE:
+                detected_positions.append(
+                    np.array([c.center_x, c.center_y])
+                )
+
+        # Generate 4 candidate XY positions at ±5cm offsets from p_pick
+        candidates = [
+            p_pick[:2] + np.array([0.05, 0]),
+            p_pick[:2] + np.array([-0.05, 0]),
+            p_pick[:2] + np.array([0, 0.05]),
+            p_pick[:2] + np.array([0, -0.05]),
+        ]
+
+        # Select candidate maximizing min-distance from detected blocks
+        best_drop_xy = p_pick[:2].copy()
+        max_min_dist = 0.0
+        for cand in candidates:
+            if cand[0] <= 0 or cand[1] <= 0:
+                continue
+            min_dist = float('inf')
+            for pos in detected_positions:
+                d = np.linalg.norm(cand - pos)
+                min_dist = min(min_dist, d)
+            if min_dist > max_min_dist:
+                max_min_dist = min_dist
+                best_drop_xy = cand
+
+        drop_p = np.array([
+            best_drop_xy[0], best_drop_xy[1], CONNECTION_DROP_HEIGHT
+        ])
+        drop_o = np.array([
+            PICK_TILT,
+            0,
+        ])
+
+        drop_states = [
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=drop_p,
+                    o=drop_o,
+                    gripper_open=False,
+                ),
+                min_duration=DURATION,
+                delay_before=0.3,
+            ),
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=drop_p,
+                    o=drop_o,
+                    gripper_open=True,
+                ),
+                min_duration=0.5,
+                delay_before=0.3,
+            ),
+        ]
+
+        request_id = self._send_ik_request(
+            drop_states, IKRequestMsg.REQUEST_PRIMARY,
+        )
+        self._primary_ik_id = request_id
+        self._primary_ik_data = {
+            'trajectory_states': drop_states,
+            'phase': 'connection_drop',
+        }
+        self._build_phase = 'connection_drop'
+
 
     # ── Phase 2: Approach ─────────────────────────────────────────────
 
@@ -452,7 +837,7 @@ class BuildPipeline:
         row, col, layer = ctx['target_cell']
 
         mating_faces = self.structure.get_horizontal_mating_faces(
-            row, col, layer,
+            row, col, layer, use_placed_grid=True,
         )
         placement_roll = self.structure.compute_placement_roll(
             mating_faces, ctx['pickup_roll']
@@ -466,7 +851,7 @@ class BuildPipeline:
                 f"placement_roll={placement_roll:.3f}"
             )
 
-        self.logger.info(
+        self.logger.debug(
             f"Grasp OK, proceeding to approach phase "
             f"at roll {placement_roll:.3f}"
         )
@@ -492,7 +877,6 @@ class BuildPipeline:
         will_verify = (
             PLACEMENT_VERIFICATION
             and self._verifier is not None
-            and np.any(self.structure.placed_grid)
         )
 
         place_states = self.structure.plan_placement(
@@ -513,7 +897,7 @@ class BuildPipeline:
 
     def on_place_complete(self) -> None:
         """Handle place completion: verify or confirm placement."""
-        self.logger.info(
+        self.logger.debug(
             "Place phase complete"
         )
 
@@ -521,9 +905,8 @@ class BuildPipeline:
                 and self._verifier is not None
                 and self._pickup_context is not None):
             target_cell = self._pickup_context.get('target_cell')
-            # Skip verification for the very first block (no neighbors to verify against)
-            is_first_block = not np.any(self.structure.placed_grid)
-            if target_cell is not None and not is_first_block:
+            # Verify every placement including first block (grid-occupancy matching)
+            if target_cell is not None:
                 self._build_phase = 'verify'
                 self.executing_trajectory = False
                 self._verifier.start_verification(
@@ -537,7 +920,7 @@ class BuildPipeline:
 
     def _confirm_and_advance(self) -> None:
         """Confirm placement and advance to next object."""
-        self.logger.info("Confirming block placement")
+        self.logger.debug("Confirming block placement")
         self.structure.confirm_block_placed()
         self.pending_placement = None
         self._build_phase = None
@@ -554,20 +937,37 @@ class BuildPipeline:
             'verified' or 'failed'.
         """
         if result == 'verified':
-            self.logger.info(
+            self.logger.debug(
                 "Placement verified, confirming"
             )
             self._confirm_and_advance()
         else:
-            self.logger.warning(
-                "Placement verification failed, "
-                "re-queuing block"
+            cell = tuple(self._pickup_context['target_cell'])
+            self._cell_failure_counts[cell] = (
+                self._cell_failure_counts.get(cell, 0) + 1
             )
-            self.pending_placement = None
-            self._build_phase = None
-            self._pickup_context = None
-            self._precompute_manager.clear()
-            self.process_next_object()
+            count = self._cell_failure_counts[cell]
+            if count > MAX_CELL_REQUEUES:
+                self.logger.warning(
+                    f"Cell {cell} failed {count} times, "
+                    f"skipping and advancing"
+                )
+                self.structure.confirm_block_placed()
+                self.pending_placement = None
+                self._build_phase = None
+                self._pickup_context = None
+                self._precompute_manager.clear()
+                self.process_next_object()
+            else:
+                self.logger.warning(
+                    f"Placement verification failed "
+                    f"({count}/{MAX_CELL_REQUEUES}), re-queuing block"
+                )
+                self.pending_placement = None
+                self._build_phase = None
+                self._pickup_context = None
+                self._precompute_manager.clear()
+                self.process_next_object()
 
     # ── IK response handling ──────────────────────────────────────────
 
@@ -630,7 +1030,7 @@ class BuildPipeline:
             self._primary_ik_data = None
 
             trajectory_states = data['trajectory_states']
-            obj = data['obj']
+            obj = data.get('obj')
             phase = data.get('phase')
 
             apply_ik_solutions(trajectory_states, q_solutions)
@@ -653,7 +1053,7 @@ class BuildPipeline:
                 )
                 self.compute_occlusion_footprint(trajectory_states)
 
-                self.logger.info(
+                self.logger.debug(
                     f"Grasp phase: published "
                     f"{len(trajectory_states)} states"
                 )
@@ -666,7 +1066,7 @@ class BuildPipeline:
                     TrajectoryCommandMsg.COMMAND_REPLACE,
                 )
                 self.executing_trajectory = True
-                self.logger.info(
+                self.logger.debug(
                     f"Approach phase: published "
                     f"{len(trajectory_states)} states"
                 )
@@ -681,10 +1081,26 @@ class BuildPipeline:
                     TrajectoryCommandMsg.COMMAND_REPLACE,
                 )
                 self.executing_trajectory = True
-                self.logger.info(
+                self.logger.debug(
                     f"Place phase: published "
                     f"{len(trajectory_states)} states"
                 )
+
+            elif phase == 'clearing_drop':
+                self._build_phase = 'clearing_drop'
+                self._publish_trajectory(
+                    trajectory_states,
+                    TrajectoryCommandMsg.COMMAND_REPLACE,
+                )
+                self.executing_trajectory = True
+
+            elif phase == 'connection_drop':
+                self._build_phase = 'connection_drop'
+                self._publish_trajectory(
+                    trajectory_states,
+                    TrajectoryCommandMsg.COMMAND_REPLACE,
+                )
+                self.executing_trajectory = True
         else:
             self.logger.warn(
                 f"Unknown IK response type {request_type}, "
@@ -702,6 +1118,12 @@ class BuildPipeline:
         self.occlusion_footprint = []
         self._primary_ik_id = None
         self._primary_ik_data = None
+        self.requesting_contours = False
+        self._publish_connection_detection(False)
+        if self._connection_detection_timer is not None:
+            self._connection_detection_timer.cancel()
+            self._destroy_timer(self._connection_detection_timer)
+            self._connection_detection_timer = None
         if self._verifier is not None and self._verifier.is_active:
             self._verifier.reset()
 
@@ -799,7 +1221,7 @@ class BuildPipeline:
                     self.occlusion_footprint.append((x, y, r))
                     seen.add(key)
 
-        self.logger.info(
+        self.logger.debug(
             f"Occlusion footprint: "
             f"{len(self.occlusion_footprint)} circles"
         )

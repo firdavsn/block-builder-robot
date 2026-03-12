@@ -11,6 +11,7 @@ import time
 import numpy as np
 import cv2
 
+from legobuilder.config import ARUCO_DX, ARUCO_DY
 
 # ── Image Pre-processing ─────────────────────────────────────────────
 
@@ -228,8 +229,8 @@ class Mapper:
                     markerCorners[i], axis=1)
 
             # Physical marker spacing (metres) from workspace centre
-            DX = 1.296 / 2
-            DY = 0.642 / 2
+            DX = ARUCO_DX / 2
+            DY = ARUCO_DY / 2
             x0 = 0
             y0 = 0
             xyMarkers = np.float32(
@@ -319,3 +320,40 @@ class Mapper:
                 world_coord[0] + self.pixel_to_world_offset[0],
                 world_coord[1] + self.pixel_to_world_offset[1],
             )
+
+    def world2pixel(self, x: float, y: float) -> tuple[int, int]:
+        """Convert a world XY coordinate to pixel UV (inverse of pixel2world).
+
+        Uses the first available perspective transform. Inverts the
+        forward mapping: subtracts offsets, then applies the inverse
+        perspective matrix.
+
+        Arguments
+        ---------
+        x : float
+            World x in metres.
+        y : float
+            World y in metres.
+
+        Returns
+        -------
+        tuple[int, int]
+            Pixel (u, v) coordinates.
+        """
+        if not self.perspective_transforms:
+            return (0, 0)
+
+        first_name = list(self.perspective_transforms.keys())[0]
+        aruco_settings = self.aruco_settings[first_name]
+        M = self.perspective_transforms[first_name]
+        cnt_x, cnt_y = aruco_settings['cnt_x'], aruco_settings['cnt_y']
+
+        # Undo the offset and ArUco center shift
+        wx = x - self.pixel_to_world_offset[0] - cnt_x
+        wy = y - self.pixel_to_world_offset[1] - cnt_y
+
+        M_inv = np.linalg.inv(M)
+        world_pt = np.float32([wx, wy])
+        pixel_pt = cv2.perspectiveTransform(
+            world_pt.reshape(1, 1, 2), M_inv).reshape(2)
+        return (int(round(pixel_pt[0])), int(round(pixel_pt[1])))

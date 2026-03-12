@@ -229,22 +229,6 @@ class DetectorNode(Node):
         binary = cv2.inRange(frame_hsv, self.hsvlimits[:,0], self.hsvlimits[:,1])
         return binary
     
-    def _get_contours(self, binary: np.ndarray) -> tuple[np.ndarray]:
-        # Erode and Dilate. Definitely adjust the iterations!
-        iter = 2
-        binary = cv2.erode( binary, None, iterations=iter)
-        binary = cv2.dilate(binary, None, iterations=2*iter)
-        binary = cv2.erode( binary, None, iterations=iter)
-
-        # Find contours in the mask and initialize the current
-        # (x, y) center of the ball
-        (contours, hierarchy) = cv2.findContours(
-            binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        
-        # TODO: send hierarchy when needed in future
-        return contours
-        
-    
     def get_contour_info(self, contour: np.ndarray) -> Union[CircleContourInfo, None]:
         def _is_contour_circle(contour: np.ndarray, tolerance: float = 0.2) -> (bool, CircleContourInfo):
             ((ur, vr), radius) = cv2.minEnclosingCircle(contour)
@@ -447,6 +431,22 @@ class DetectorNode(Node):
                 return True
         return False
     
+    def _get_contours(self, binary: np.ndarray) -> tuple[np.ndarray]:
+        # Erode and Dilate. Definitely adjust the iterations!
+        iter = 2
+        binary = cv2.erode( binary, None, iterations=iter)
+        binary = cv2.dilate(binary, None, iterations=2*iter)
+        binary = cv2.erode( binary, None, iterations=iter)
+
+        # Find contours in the mask and initialize the current
+        # (x, y) center of the ball
+        (contours, hierarchy) = cv2.findContours(
+            binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        
+        # TODO: send hierarchy when needed in future
+        return contours
+        
+    
     def publish_detected_shape(self, contour_info: ContourInfo):
         # Only publish if all elements in buffer are approximately the same
         if self._should_publish_contour(contour_info):
@@ -502,7 +502,7 @@ class DetectorNode(Node):
         binary = self._get_binary(frame_hsv)
         
         # Get contours (should be disk and/or strip)
-        contours = self._get_contours(binary)
+        contours = self.detector_get_contours(binary)
         # cv2.drawContours(frame, contours, -1, self.blue, 2)
         
         # Process each contour

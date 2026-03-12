@@ -13,6 +13,7 @@ import numpy as np
 from legobuilder.config import (
     BASE_MOTOR_POS,
     DIAGONAL_GRIP_MAX_RETRIES,
+    wrap_roll,
 )
 from legobuilder.brain.block_structure import BlockStructure
 
@@ -119,7 +120,7 @@ class RecoveryHandler:
         """
         if self._retry_count < self.max_retries:
             self._retry_count += 1
-            new_roll = ctx['pickup_roll'] + pi / 4
+            new_roll = wrap_roll(ctx['pickup_roll'] + pi / 4)
             ctx['pickup_roll'] = new_roll
             self.logger.info(
                 f"Bad grip detected ({reason}), "

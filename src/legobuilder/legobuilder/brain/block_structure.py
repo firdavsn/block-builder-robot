@@ -9,7 +9,8 @@ import numpy as np
 import json
 from collections import deque
 from math import atan2, pi
-
+from copy import deepcopy
+from typing import Optional
 
 from legobuilder.schemas import ObjectType, Object, Color, Direction
 from legobuilder.kinematics.trajectory import TrajectoryState
@@ -17,6 +18,7 @@ from legobuilder.kinematics.block_manipulator import ManipulatorState, BlockMani
 
 from math import sqrt
 
+from legobuilder.brain.separation import BlockSeparation
 from legobuilder.config import (
     Q_READY,
     JOINT_NAMES,
@@ -24,6 +26,15 @@ from legobuilder.config import (
     OUTER_RADIUS,
     INNER_RADIUS,
     BASE_MOTOR_POS,
+    PLACEMENT_GRID_COORDS,
+    GRID_PLACEMENT,
+    PLACEMENT_PUSH,
+    BLOCK_TOP_OFFSET,
+    PICK_Z,
+    PICK_Z_CLEARING,
+    PICK_TILT,
+    grip_check_roll as get_grip_check_roll,
+    wrap_roll
 )
 
 
@@ -83,8 +94,6 @@ class BlockStructure:
     # Magnitude of the lateral approach offset (meters)
     APPROACH_VECTOR_MAGNITUDE = 0.1
     # Grasp height: 3/4 of block thickness above the table (~0.017 m)
-    PICK_Z = 3 * BLOCK_SIZE / 4
-    PICK_TILT = -pi          # gripper pointing straight down
     PICK_DURATION = 3.0      # seconds for pick motions
     PLACE_DURATION = 3.0     # seconds for place motions
     GRIPPER_DELAY = 0.5      # seconds delay for gripper open/close
@@ -97,8 +106,8 @@ class BlockStructure:
         max_length: int = 8,
         max_width: int = 8,
         max_height: int = 8,
-        origin: np.ndarray = np.zeros(3),
         roll: float = 0.0,
+        origin: Optional[np.ndarray] = None,
     ):
         """Initialize an empty block structure grid.
 
@@ -112,22 +121,36 @@ class BlockStructure:
             Grid extent along the column axis.
         max_height : int
             Grid extent along the layer axis.
-        origin : np.ndarray
-            World XYZ of the grid origin.
         roll : float
             Structure rotation about Z (radians).
+        origin : np.ndarray | None
+            World XYZ of the grid origin.
+            If None, determine based on PLACEMENT_GRID_COORDS
         """
         self.block_grid = np.zeros(
             (max_length, max_width, max_height), dtype=int,
         )
-        self.origin = np.array(origin, dtype=float)
-        self.roll = roll
         self.blocks_to_place = deque()
+        self.visible_blocks = set() # Set of (row, col, layer) tuples for placed blocks currently visible to the camera (i.e. not occluded by other blocks above them)
+        self.invisible_blocks = set() # Set of (row, col, layer) tuples for placed blocks that are currently occluded by other blocks above them
         self.logger = logger
         self.placed_grid = np.zeros_like(self.block_grid, dtype=int)
+    
+        self.separator = BlockSeparation(
+            pick_tilt=PICK_TILT,
+            pick_duration=self.PICK_DURATION,
+            logger=self.logger,
+        )
 
+        if origin is None:
+            self.origin = self.get_grid_origin(PLACEMENT_GRID_COORDS)
+            self.roll = 0
+        else:
+            self.origin = np.array(origin, dtype=float)
+            self.roll = roll
+            
     @classmethod
-    def from_json(cls, filename: str, origin: np.ndarray, roll: float, logger):
+    def from_json(cls, filename: str, logger, origin: np.ndarray = None, roll: float = 0.0):
         """Parse a JSON assembly file and return a BlockStructure.
 
         The JSON blocks array defines the placement order the robot
@@ -137,12 +160,13 @@ class BlockStructure:
         ---------
         filename : str
             Path to JSON file containing a list of block placements.
-        origin : np.ndarray
-            World XYZ of the grid origin.
-        roll : float
-            Structure rotation about Z (radians).
         logger
             ROS logger instance.
+        origin : np.ndarray | None
+            World XYZ of the grid origin.
+            If None, determine based on PLACEMENT_GRID_COORDS
+        roll : float
+            Structure rotation about Z (radians).
 
         Returns
         -------
@@ -186,16 +210,16 @@ class BlockStructure:
                 raise ValueError(
                     "Each block must have 'position' and 'color'"
                 )
-            x = pos.get("x", None)
-            y = pos.get("y", None)
-            z = pos.get("z", None)
-            if x is None or y is None or z is None:
+            col = pos.get("x", None)
+            row = pos.get("y", None)
+            layer = pos.get("z", None)
+            if col is None or row is None or layer is None:
                 raise ValueError(
                     "Block position must have 'x', 'y', and 'z'"
                 )
             block_type = ObjectType.block_from_color(Color.from_str(color))
-            structure.place_block(x, y, z, block_type)
-            structure.blocks_to_place.append((x, y, z))
+            structure.place_block(row, col, layer, block_type)
+            structure.blocks_to_place.append((row, col, layer))
         return structure
 
     # ── Grid operations ───────────────────────────────────────────────
@@ -207,6 +231,21 @@ class BlockStructure:
         if len(nonzero) == 0:
             return 0
         return int(nonzero[-1]) + 1
+
+    def has_layer_neighbor(self, row: int, col: int, layer: int) -> bool:
+        """
+        Check if a cell has an adjacent occupied neighbor in its layer.
+        """
+        grid = self.block_grid
+        for dr, dc in [
+            (1, 0), (-1, 0), (0, 1), (0, -1)
+        ]:
+            nr, nc = row + dr, col + dc
+            if (0 <= nr < grid.shape[0] and 0 <= nc < grid.shape[1]):
+                if grid[nr, nc, layer] != 0:
+                    return True
+        return False
+
 
     def has_neighbor(self, row: int, col: int, layer: int) -> bool:
         """Check if a cell has an adjacent occupied neighbor or is on ground."""
@@ -295,15 +334,15 @@ class BlockStructure:
 
         Applies the structure's origin offset and yaw rotation.
         """
-        s = BLOCK_SIZE
+        size = BLOCK_SIZE
         # col -> local X, row -> local Y
-        dx = col * s + s / 2
-        dy = row * s + s / 2
-        c, sn = np.cos(self.roll), np.sin(self.roll)
+        dx = col * size + size / 2
+        dy = row * size + size / 2
+        c, s = np.cos(self.roll), np.sin(self.roll)
         return np.array([
-            self.origin[0] + c * dx - sn * dy,
-            self.origin[1] + sn * dx + c * dy,
-            self.origin[2] + layer * s + (s / 2 - 0.01),
+            self.origin[0] + c * dx - s * dy,
+            self.origin[1] + s * dx + c * dy,
+            self.origin[2] + (layer - 1) * size + (size / 2),
         ])
 
     def confirm_block_placed(self):
@@ -313,9 +352,65 @@ class BlockStructure:
         corresponding value into placed_grid.
         """
         block_placed = self.blocks_to_place.popleft()
+        self.visible_blocks.add(block_placed)
+        # If the block is placed at layer > 0, it may occlude blocks below it, so we need to check if any visible blocks become invisible
+        for layer in range(block_placed[-1]):
+            below_block = (block_placed[0], block_placed[1], layer)
+            if below_block in self.visible_blocks:
+                self.visible_blocks.discard(below_block)
+                self.invisible_blocks.add(below_block)
+            elif below_block in self.invisible_blocks:
+                break # No need to check further down since they would already be occluded
+
         self.placed_grid[block_placed] = self.block_grid[block_placed]
 
     # ── Origin estimation & neighbor queries ─────────────────────────
+    
+    def get_grid_origin(self, placement_grid_coords: list[tuple[float, float]]) -> np.ndarray:
+        return np.array([
+            placement_grid_coords[0][0],
+            placement_grid_coords[0][1],
+            BLOCK_SIZE
+        ])
+
+    def get_grid_roll(self, placement_grid_coords: list[tuple[float, float]]) -> float:
+        db = np.array(placement_grid_coords[1]) - np.array(placement_grid_coords[0]) # br - bl
+        return np.arctan2(db[1], db[0])
+
+    def update_grid_coords(self, corners: np.ndarray) -> None:
+        """Update grid origin and roll from detected corner positions.
+
+        Arguments
+        ---------
+        corners : np.ndarray
+            Shape (4, 2) array of [bl, br, tl, tr] world XY coordinates.
+        """
+        self.origin = np.array([corners[0][0], corners[0][1], BLOCK_SIZE])
+        dx = corners[1][0] - corners[0][0]
+        dy = corners[1][1] - corners[0][1]
+        self.roll = np.arctan2(dy, dx)
+
+    def get_simulated_detection_grid(self) -> np.ndarray:
+        """
+        Return a 3D grid of the same shape as block_grid where each cell contains the
+        ObjectType value of the block in that cell, or 0 if empty. The grid is simulated
+        as if it was observed by the end effector camera, so it does not contain any blocks 
+        that are not visible from above (e.g. they have another block above them).
+
+        Returns
+        -------
+        np.ndarray
+            3D int array with ObjectType values for visible blocks and 0 for empty cells.
+        """
+        simulated_grid = np.zeros_like(self.block_grid, dtype=int)
+        for row in range(self.block_grid.shape[0]):
+            for col in range(self.block_grid.shape[1]):
+                for layer in range(self.block_grid.shape[2]):
+                    if self.placed_grid[row, col, layer] != 0:
+                        # Check if the block is visible (no blocks above it)
+                        if layer + 1 >= self.block_grid.shape[2] or self.placed_grid[row, col, layer + 1] == 0:
+                            simulated_grid[row, col, layer] = self.placed_grid[row, col, layer]
+        return simulated_grid
 
     def get_same_layer_neighbors(
         self, row: int, col: int, layer: int, radius: int = 1,
@@ -407,7 +502,7 @@ class BlockStructure:
         used_detection_indices = set()
 
         for (nr, nc, nl, expected_type) in expected_cells:
-            expected_z = self.origin[2] + nl * s + (s / 2 - 0.01)
+            expected_z = self.origin[2] + (nl - 1) * s + (s / 2 - 0.01)
 
             # Find closest detected object matching type and z
             best_obj = None
@@ -472,30 +567,6 @@ class BlockStructure:
 
     # ── Approach and placement geometry ───────────────────────────────
 
-    @staticmethod
-    def _grip_check_roll(p: np.ndarray) -> float:
-        """Task-space roll that aligns gripper perpendicular to the arm.
-
-        Computes wrist_roll such that the gripper fingers are
-        perpendicular to the radial direction from the base motor.
-        The relationship is roll = -atan2(dy, dx) + pi/2 where
-        (dx, dy) is the vector from the base motor to the target.
-
-        Arguments
-        ---------
-        p : np.ndarray
-            3D target position [x, y, z].
-
-        Returns
-        -------
-        float
-            Task-space roll angle (radians).
-        """
-        return (
-            -atan2(p[1] - BASE_MOTOR_POS[1], p[0] - BASE_MOTOR_POS[0])
-            + pi / 2
-        )
-
     def compute_approach_vector(
         self, row: int, col: int, layer: int,
         magnitude: float = APPROACH_VECTOR_MAGNITUDE,
@@ -556,17 +627,20 @@ class BlockStructure:
 
         away = -toward
 
-        # Never approach from below
-        away[2] = max(away[2], 0.0)
+        # max(away[2], 0.0) -> Never approach from below
+        # max(away[2], 0.5) -> Approach with at least ~28deg downward
+        # max(away[2], 1.0) -> Approach with at least ~45deg downward
+        # param in max = tan(angle)
+        away[2] = max(away[2], 1.0)
 
         if np.linalg.norm(away) < 1e-6:
             away = np.array([0.0, 0.0, 1.0])
 
         # Rotate horizontal component by structure yaw
-        c, sn = np.cos(self.roll), np.sin(self.roll)
+        c, s = np.cos(self.roll), np.sin(self.roll)
         ax, ay = away[0], away[1]
-        away[0] = c * ax - sn * ay
-        away[1] = sn * ax + c * ay
+        away[0] = c * ax - s * ay
+        away[1] = s * ax + c * ay
 
         approach_vec = (away / np.linalg.norm(away)) * magnitude
 
@@ -578,7 +652,7 @@ class BlockStructure:
         return approach_vec
 
     def get_horizontal_mating_faces(
-        self, row, col, layer,
+        self, row, col, layer, use_placed_grid=False
     ) -> set:
         """Return horizontal directions with an occupied neighbor.
 
@@ -588,9 +662,12 @@ class BlockStructure:
         Returns
         -------
         set of str
-            Subset of {'row+', 'row-', 'col+', 'col-'}.
+            Subset of 'row+', 'row-', 'col+', 'col-' indicating occupied neighbors.
         """
-        grid = self.block_grid
+        if use_placed_grid:
+            grid = self.placed_grid
+        else:
+            grid = self.block_grid
         faces = set()
         for dr, dc, label in [
             (1, 0, 'row+'), (-1, 0, 'row-'),
@@ -632,46 +709,44 @@ class BlockStructure:
         n = round(delta_raw / (pi / 2))
         grip_roll = self.roll + n * (pi / 2)
 
+        result = grip_roll  # default: keep snapped roll
+
         if not mating_faces:
-            self.logger.info(f"not mating_faces roll = {grip_roll}")
-            return grip_roll
-
-        delta = (grip_roll - self.roll) % pi
-        fingers_along_col = delta < pi / 4 or delta > 3 * pi / 4
-
-        if fingers_along_col:
-            obstructed = mating_faces & {'col+', 'col-'}
-            alt_obstructed = mating_faces & {'row+', 'row-'}
+            self.logger.debug(f"not mating_faces roll = {grip_roll}")
         else:
-            obstructed = mating_faces & {'row+', 'row-'}
-            alt_obstructed = mating_faces & {'col+', 'col-'}
+            delta = (grip_roll - self.roll) % pi
+            fingers_along_col = delta < pi / 4 or delta > 3 * pi / 4
 
-        if not obstructed:
-            return grip_roll
+            if fingers_along_col:
+                obstructed = mating_faces & {'col+', 'col-'}
+                alt_obstructed = mating_faces & {'row+', 'row-'}
+            else:
+                obstructed = mating_faces & {'row+', 'row-'}
+                alt_obstructed = mating_faces & {'col+', 'col-'}
 
-        if not alt_obstructed:
-            self.logger.debug(
-                f"compute_placement_roll: rotating 90 deg to avoid "
-                f"obstructing {obstructed}, "
-                f"grip_roll: {grip_roll + pi / 2}"
-            )
-            return grip_roll + pi / 2
+            if obstructed and not alt_obstructed:
+                self.logger.debug(
+                    f"compute_placement_roll: rotating 90 deg to avoid "
+                    f"obstructing {obstructed}, "
+                    f"grip_roll: {grip_roll + pi / 2}"
+                )
+                result = grip_roll + pi / 2
+            elif obstructed and len(alt_obstructed) < len(obstructed):
+                self.logger.warning(
+                    f"compute_placement_roll: both axes have mating "
+                    f"faces ({obstructed} vs {alt_obstructed}), "
+                    f"choosing fewer conflicts "
+                    f"returning {grip_roll + pi / 2}"
+                )
+                result = grip_roll + pi / 2
+            elif obstructed:
+                self.logger.warning(
+                    f"compute_placement_roll: both axes have mating "
+                    f"faces ({obstructed} vs {alt_obstructed}), "
+                    f"keeping current roll {grip_roll}"
+                )
 
-        if len(alt_obstructed) < len(obstructed):
-            self.logger.warning(
-                f"compute_placement_roll: both axes have mating "
-                f"faces ({obstructed} vs {alt_obstructed}), "
-                f"choosing fewer conflicts "
-                f"returning {grip_roll + pi / 2}"
-            )
-            return grip_roll + pi / 2
-        else:
-            self.logger.warning(
-                f"compute_placement_roll: both axes have mating "
-                f"faces ({obstructed} vs {alt_obstructed}), "
-                f"keeping current roll {grip_roll}"
-            )
-            return grip_roll
+        return wrap_roll(result)
 
     # ── 3-Phase trajectory planning ───────────────────────────────────
 
@@ -705,57 +780,66 @@ class BlockStructure:
         row, col, layer = self.blocks_to_place[0]
         target_block = self.get_block(row, col, layer)
         blocks_attached = 0
+        clearing_obj = None
         for detected_obj in detected_objects:
             if detected_obj.obj_type == target_block:
-                num_connected_faces = 0
-                for face_conn in detected_obj.face_conns_xyzs:
-                    num_connected_faces += 1
-                self.logger.info(f"Found detected object with {len(detected_obj.face_conns_xyzs)} face connections")
-                
-                if num_connected_faces >= 2: # For now skip blocks with more than one block attached
+                num_connected_faces = len(detected_obj.face_conns_xyzs)
+                x, y = detected_obj.center_xyz[0], detected_obj.center_xyz[1]
+                p_pick = np.array([x, y, PICK_Z])
+
+                if not is_point_reachable(p_pick):
                     continue
-                elif num_connected_faces == 1:
+
+                if num_connected_faces >= 2:
+                    # Try to find a separable neighbor to clear first
+                    clearing_obj = self.separator.find_clearing_target(
+                        detected_obj, detected_objects
+                    )
+                    if clearing_obj is None:
+                        continue
+                    # Plan grasp for the clearing target instead
+                    obj = clearing_obj
+                    x, y = obj.center_xyz[0], obj.center_xyz[1]
+                    p_pick = np.array([x, y, PICK_Z_CLEARING])
+                    if not is_point_reachable(p_pick):
+                        clearing_obj = None
+                        continue
+                    num_connected_faces = len(obj.face_conns_xyzs)
+                    blocks_attached = min(num_connected_faces, 1)
+                    self.logger.info(
+                        f"Clearing neighbor at ({x:.3f}, {y:.3f}) "
+                        f"to free target block {target_block}"
+                    )
+                    break
+
+                if num_connected_faces == 1:
                     blocks_attached = 1
 
                 obj = detected_obj
                 break
         else:
+            self.logger.info(f"No available reachable blocks of type {target_block}")
             return None, None, None
 
         x, y = obj.center_xyz[0], obj.center_xyz[1]
-        p_pick = np.array([x, y, self.PICK_Z])
+        pick_z = PICK_Z_CLEARING if clearing_obj is not None else PICK_Z
+        p_pick = np.array([x, y, pick_z])
 
-        if not is_point_reachable(p_pick):
-            self.logger.warning(
-                f"Pick position {p_pick} is not reachable, "
-                f"skipping block at "
-                f"(row={row}, col={col}, layer={layer})"
-            )
-            return None, None, None
-        
         pickup_roll = -obj.angle if obj.angle is not None else 0.0
 
+        connected_directions = self.get_connected_directions(obj)
         if blocks_attached == 1:
-            self.logger.info(
+            self.logger.debug(
                 f"Block at ({row}, {col}, {layer}) has one attached block, "
                 f"planning separation trajectory"
             )
+            pickup_roll = self.separator.adjust_pickup_roll(
+                pickup_roll, connected_directions
+            )
 
-            connected_directions = self.get_connected_directions(obj)
-            self.logger.info(f"connected_directions: {connected_directions}")
+        pick_o = np.array([PICK_TILT, pickup_roll])
 
-            if Direction.LEFT in connected_directions:
-                pickup_roll = pickup_roll + pi / 2
-            elif Direction.RIGHT in connected_directions:
-                pickup_roll = pickup_roll - 3*pi/2
-            elif Direction.ABOVE in connected_directions:
-                pickup_roll = pickup_roll + 2*pi
-            # elif Direction.BELOW in connected_directions:
-            #     pickup_roll = pickup_roll + pi
-        
-        pick_o = np.array([self.PICK_TILT, pickup_roll])
-
-        self.logger.info(
+        self.logger.debug(
             f"plan_grasp: {target_block} at ({x:.3f}, {y:.3f}) "
             f"with roll {np.degrees(pick_o[1])}, target cell "
             f"(row={row}, col={col}, layer={layer})"
@@ -792,95 +876,12 @@ class BlockStructure:
             )
         ]
 
-        # Align connected blocks along the radial direction for separation 
+        # Separation trajectory (if attached)
         if blocks_attached == 1:
-            # compute radially inward p_pick
-            p_pick_inward = p_pick.copy()
-            grip_check_roll = self._grip_check_roll(p_pick)
-            p_pick_inward[0] -= 0.05 * np.cos(grip_check_roll)
-            p_pick_inward[1] -= 0.05 * np.sin(grip_check_roll)
-            p_pick_inward[2] += 0.02
-            
-            # self.logger.info(f"p_pick: {p_pick},  p_pick_outward: {p_pick_outward}")
-            
-            # dummy_state = TrajectoryState(
-            #     final_state=ManipulatorState(
-            #         p=p_pick - np.array([0, 0, 0.03]),
-            #         o=np.array([
-            #             self.PICK_TILT + np.pi / 3, 
-            #             self._grip_check_roll(p_pick) 
-            #         ]),
-            #         gripper_open=False,
-            #     ),
-            #     min_duration=self.PICK_DURATION/1.5,
-            # )
-            # # tip_chain = KinematicChain(
-            # #     self, "world", "tip", JOINT_NAMES,
-            # # )
-            # # self.block_manipulator = BlockManipulator(tip_chain)
-            # # q, _ = BlockManipulator(tip_chain=)
-            
-            
-            states.extend([
-                # Align gripped block with radial direction of arm
-                TrajectoryState(
-                    final_state=ManipulatorState(
-                        p=p_pick,
-                        o=np.array([
-                            self.PICK_TILT, 
-                            self._grip_check_roll(p_pick)
-                        ]),
-                        gripper_open=False,
-                    ),
-                    min_duration=self.PICK_DURATION,
-                ),
-                # Release block from gripper, tilt forward, then regrip
-                TrajectoryState(
-                    final_state=ManipulatorState(
-                        p=p_pick,
-                        o=np.array([
-                            self.PICK_TILT, 
-                            self._grip_check_roll(p_pick)
-                        ]),
-                        gripper_open=True,
-                    ),
-                    min_duration=self.PICK_DURATION/4,
-                ),
-                TrajectoryState(
-                    final_state=ManipulatorState(
-                        p=p_pick + np.array([0, 0, .02]),
-                        o=np.array([
-                            self.PICK_TILT - 0.2, 
-                            self._grip_check_roll(p_pick)
-                        ]),
-                        gripper_open=True,
-                    ),
-                    min_duration=self.PICK_DURATION/4,
-                ),
-                 TrajectoryState(
-                    final_state=ManipulatorState(
-                        p=p_pick + np.array([0, 0, .02]),
-                        o=np.array([
-                            self.PICK_TILT - 0.2, 
-                            self._grip_check_roll(p_pick)
-                        ]),
-                        gripper_open=False,
-                    ),
-                    min_duration=self.PICK_DURATION/4,
-                ),
-                # Tilt backward while lifting to separete
-                TrajectoryState(
-                    final_state=ManipulatorState(
-                        p=p_pick_inward,
-                        o=np.array([
-                            self.PICK_TILT + np.pi / 3, 
-                            self._grip_check_roll(p_pick) 
-                        ]),
-                        gripper_open=False,
-                    ),
-                    min_duration=self.PICK_DURATION,
-                ),
-            ])
+            sep_states = self.separator.plan_single_face(
+                p_pick, connected_directions
+            )
+            states.extend(sep_states)
 
         # 4. Lift (roll aligned for grip check)
         states.extend([
@@ -888,8 +889,8 @@ class BlockStructure:
                 final_state=ManipulatorState(
                     p=p_pick + np.array([0, 0, self.APPROACH_HEIGHT]),
                     o=np.array([
-                        self.PICK_TILT + np.pi/4,
-                        self._grip_check_roll(p_pick),
+                        PICK_TILT + np.pi/4,
+                        get_grip_check_roll(p_pick),
                     ]),
                     gripper_open=False,
                 ),
@@ -901,6 +902,8 @@ class BlockStructure:
             'pickup_roll': obj.angle if obj.angle is not None else 0.0,
             'target_cell': (row, col, layer),
             'p_pick': p_pick,
+            'clearing': clearing_obj is not None,
+            'detected_objects': detected_objects if clearing_obj is not None else None,
         }
 
         return obj, states, context
@@ -919,7 +922,7 @@ class BlockStructure:
             #         direction = Direction.FRONT
             #     else:
             #         direction = Direction.BACK
-            self.logger.info(f"side_xy: {side_xy}, center_xy: {obj.center_xyz[:2]}")
+            # self.logger.info(f"side_xy: {side_xy}, center_xy: {obj.center_xyz[:2]}")
             if side_xy[0] <= obj.center_xyz[0] and side_xy[1] >= obj.center_xyz[1]:
                 direction = Direction.ABOVE
             elif side_xy[0] >= obj.center_xyz[0] and side_xy[1] >= obj.center_xyz[1]:
@@ -930,7 +933,7 @@ class BlockStructure:
                 direction = Direction.BELOW
             
             if direction:
-                self.logger.info(f'Determined {direction} is connected to the block')
+                # self.logger.info(f'Determined {direction} is connected to the block')
                 connected_directions.add(direction)
 
         return connected_directions
@@ -957,9 +960,8 @@ class BlockStructure:
             Two waypoints: raised approach and final approach.
         """
         row, col, layer = target_cell
-        approach_layer = max(layer - 1, 0)
-        p_place = self.get_world_position(row, col, approach_layer)
-        approach_o = np.array([self.PICK_TILT, pickup_roll])
+        p_place = self.get_world_position(row, col, layer)
+        approach_o = np.array([PICK_TILT, pickup_roll])
         approach_vec = self.compute_approach_vector(row, col, layer)
 
         p = p_place + approach_vec
@@ -1020,8 +1022,16 @@ class BlockStructure:
         list[TrajectoryState]
             Three or four waypoints for the place phase.
         """
-        p_place = self.get_world_position(row, col, layer - 1)
-        place_o = np.array([self.PICK_TILT, placement_roll])
+        p_place = self.get_world_position(row, col, layer) 
+
+        if len(self.get_horizontal_mating_faces(row, col, layer, use_placed_grid=True)) > 1:
+            self.logger.info(
+                f"Block at ({row}, {col}, {layer}) has multiple mating faces, "
+                f"adding extra height to placement to reduce risk of collision"
+            )
+            p_place[2] += 2*PICK_Z - BLOCK_SIZE # Raise place position 
+
+        place_o = np.array([PICK_TILT, placement_roll])
         approach_vec = self.compute_approach_vector(row, col, layer)
         p_retreat = p_place + approach_vec
         if not is_point_reachable(p_retreat):
@@ -1030,17 +1040,35 @@ class BlockStructure:
         # Small upward nudge to help magnetic release
         offset_z = np.array([0, 0, 0.015])
 
-        states = [
-            # 1. Descend to place
-            TrajectoryState(
-                final_state=ManipulatorState(
-                    p=p_place.copy(),
-                    o=place_o,
-                    gripper_open=False,
-                ),
-                min_duration=self.PLACE_DURATION / 2,
+        descend_state = TrajectoryState(
+            final_state=ManipulatorState(
+                p=p_place.copy(),
+                o=place_o,
+                gripper_open=False,
             ),
-            # 2. Release (small upward nudge to help magnetic release)
+            min_duration=self.PLACE_DURATION / 2,
+        )
+
+        if PLACEMENT_PUSH and \
+          (layer == 1 and (approach_vec[0] != 0 or approach_vec[1] != 0)): # Ensure not approaching from above
+            connect_states = [
+                # 1. Push forward a little bit to ensure good connection
+                TrajectoryState(
+                    final_state=ManipulatorState(
+                        p=p_place.copy() - approach_vec * 0.5,
+                        o=place_o,
+                        gripper_open=False,
+                    ),
+                    min_duration=self.GRIPPER_DELAY,
+                    delay_before=self.GRIPPER_DELAY,
+                ),
+                # 2. Retreat back to original place position
+                deepcopy(descend_state)
+            ]
+        else: 
+            connect_states = []
+
+        retreat_states = [
             TrajectoryState(
                 final_state=ManipulatorState(
                     p=p_place.copy() + offset_z,
@@ -1060,6 +1088,8 @@ class BlockStructure:
                 min_duration=self.PLACE_DURATION / 2,
             ),
         ]
+
+        states = [descend_state] + connect_states + retreat_states
         if return_to_ready:
             states.append(
                 # 4. Return to ready
@@ -1094,8 +1124,8 @@ class BlockStructure:
         list[TrajectoryState]
             Six waypoints: descend, open, retreat, descend, close, lift.
         """
-        old_o = np.array([self.PICK_TILT, new_roll - pi / 4])
-        new_o = np.array([self.PICK_TILT, new_roll])
+        old_o = np.array([PICK_TILT, new_roll - pi / 4])
+        new_o = np.array([PICK_TILT, new_roll])
 
         return [
             # 1. Descend to block (gripper still closed)
@@ -1150,8 +1180,8 @@ class BlockStructure:
                 final_state=ManipulatorState(
                     p=p_pick + np.array([0, 0, self.APPROACH_HEIGHT]),
                     o=np.array([
-                        self.PICK_TILT,
-                        self._grip_check_roll(p_pick),
+                        PICK_TILT,
+                        get_grip_check_roll(p_pick),
                     ]),
                     gripper_open=False,
                 ),

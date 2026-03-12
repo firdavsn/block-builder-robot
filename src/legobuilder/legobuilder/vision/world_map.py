@@ -464,6 +464,9 @@ class WorldMap:
 
         return msg
 
+    def get_table_height(self) -> float:
+        return self._store.table_height
+
     # ── Persistence ────────────────────────────────────────────────────
 
     def save(self, path: str) -> None:

@@ -231,6 +231,15 @@
     </visual>
   </link>
 
+  <!--Blue calibration dot on camera mount bracket, 0.105m along mount y-axis-->
+  <joint name="blue_mark_joint" type="fixed">
+    <parent link="camera_mount"/>
+    <child  link="blue_mark"/>
+    <origin xyz="0 0.105 0" rpy="0 0 0"/>
+  </joint>
+
+  <link name="blue_mark"></link>
+
   <!--Camera is pushed a bit toward ground (0.025, camera width)-->
   <joint name="camera_link" type="fixed">
     <parent link="camera_mount"/>

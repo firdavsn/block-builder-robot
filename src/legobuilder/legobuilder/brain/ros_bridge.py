@@ -31,6 +31,7 @@ def build_ik_request(
     request_type: int,
     request_id: str,
     stamp,
+    in_calibration: bool = False,
 ) -> IKRequestMsg:
     """Build an IKRequestMsg from trajectory states.
 
@@ -108,6 +109,7 @@ def build_ik_request(
     msg.min_durations = min_durations
     msg.delay_befores = delay_befores
     msg.delay_afters = delay_afters
+    msg.in_calibration = in_calibration
 
     return msg
 

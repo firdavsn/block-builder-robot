@@ -55,6 +55,11 @@ from legobuilder.config import (
     GRIPPER_PRISMATIC_OPEN_M,
     GRIPPER_JOINT_INDEX,
     gripper_rad_to_meters,
+    JERK_PREVENTION,
+    JERK_THRESHOLD_RAD,
+    JERK_IGNORE_COUNT,
+    JERK_RECOVERY_DURATION,
+    LOOP_GAP_RECOVERY
 )
 
 from legobuilder_interfaces.msg import (
@@ -142,7 +147,7 @@ class ManipulatorNode(Node):
 
         # Grab initial joint position
         self.q0 = self.grabfbk()
-        self.logger.info("Initial positions: %r" % self.q0)
+        # self.logger.debug("Initial positions: %r" % self.q0)
 
         # ── State Variables ──────────────────────────────────────
         self.q = self.q0
@@ -153,7 +158,7 @@ class ManipulatorNode(Node):
         self.qdc = None
         self.tauc = None
 
-        self.logger.info(f"self.q0: {self.q0}")
+        # self.logger.debug(f"self.q0: {self.q0}")
 
         self.trajectory = Trajectory(
             self, self.q0,
@@ -182,6 +187,10 @@ class ManipulatorNode(Node):
         self.executing_trajectory = False
         self.was_executing = False
         self._last_update_t = None
+
+        # ── Jerk prevention state ────────────────────────────────
+        self._jerk_bad_count = 0
+        self._jerk_latest_target = None
 
         # ── Publishers ───────────────────────────────────────────
         self.pubcmd = self.create_publisher(
@@ -521,13 +530,13 @@ class ManipulatorNode(Node):
                 f"REPLACE: Clearing queue, "
                 f"adding {len(states_to_add)} states"
             )
-            self.trajectory.clear_states(self.q)
+            self.trajectory.clear_states(self.q, self.qd)
             self.states_executed = 0
             self.trajectory.add_states(
                 states_to_add, prioritize=False,
             )
 
-        elif (msg.command
+        elif (msg.command \
               == TrajectoryCommandMsg.COMMAND_APPEND_FRONT):
             self.logger.debug(
                 f"APPEND_FRONT: Adding "
@@ -537,7 +546,7 @@ class ManipulatorNode(Node):
                 states_to_add, prioritize=True,
             )
 
-        elif (msg.command
+        elif (msg.command \
               == TrajectoryCommandMsg.COMMAND_APPEND_BACK):
             self.logger.debug(
                 f"APPEND_BACK: Adding "
@@ -663,7 +672,7 @@ class ManipulatorNode(Node):
                 self.logger.info(
                     "Collision detected! Clearing trajectory."
                 )
-                self.trajectory.clear_states(self.q)
+                self.trajectory.clear_states(self.q, self.qd)
 
                 if self.is_brain_online:
                     self.publish_contact(
@@ -697,14 +706,40 @@ class ManipulatorNode(Node):
         """
         t = self.get_t()
 
-        # Loop gap detection
+        # Loop gap detection and recovery
         if self._last_update_t is not None:
             loop_dt = t - self._last_update_t
             if loop_dt > 0.050:  # expected ~0.01 s
-                self.logger.warn(
+                self.logger.debug(
                     f"[LOOP GAP] update() dt={loop_dt:.4f}s "
                     f"(expected ~0.01s)"
                 )
+                
+                if LOOP_GAP_RECOVERY:
+                    # Reset trajectory to restart from actual position
+                    if self.trajectory.trajectory_states:
+                        state = self.trajectory.trajectory_states[0]
+                        state._q_init = self.q.copy()
+                        state._q_init[-1] = state.final_state.q[-1]  # preserve gripper command
+                        state._qd_init = np.zeros_like(self.q)
+                        state.t_at_start = None
+
+                        self.trajectory.q0 = self.q.copy()
+                        self.trajectory.qd0 = np.zeros_like(self.q)
+                        self.trajectory._update_t_start_end(t)
+
+                        self.logger.warn(
+                            "[LOOP GAP RECOVERY] Reset trajectory "
+                            f"from actual q={[round(v, 3) for v in self.q]}"
+                        )
+
+                    # Hold at actual position this tick
+                    tau = self.gravity(self.q)
+                    self.sendcmd(
+                        self.q, np.zeros_like(self.q), tau,
+                    )
+                    self._last_update_t = t
+                    return
         self._last_update_t = t
 
         # Trajectory completion detection
@@ -721,6 +756,52 @@ class ManipulatorNode(Node):
         self.collision_detection(t)
 
         q, qd = self.trajectory.get_update(t)
+
+        # ── Jerk prevention harness ──────────────────────────────
+        if JERK_PREVENTION and len(q) > 0:
+            cmd_delta = np.linalg.norm(q - self.q)
+            if cmd_delta > JERK_THRESHOLD_RAD:
+                self._jerk_bad_count += 1
+                self._jerk_latest_target = q.copy()
+                self.logger.warn(
+                    f"[JERK PREVENTION] Suppressed command "
+                    f"(delta={cmd_delta:.3f} rad, "
+                    f"streak={self._jerk_bad_count}/"
+                    f"{JERK_IGNORE_COUNT})"
+                )
+
+                if self._jerk_bad_count >= JERK_IGNORE_COUNT:
+                    self.logger.warn(
+                        "[JERK PREVENTION] Creating smooth "
+                        "recovery trajectory to q="
+                        f"{[round(v,3) for v in self._jerk_latest_target]}"
+                    )
+                    q_state = self._jerk_latest_target.copy()
+                    if self.trajectory.trajectory_states:
+                        # Preserve gripper command to hold blocks securely during recovery
+                        q_state[GRIPPER_JOINT_INDEX] = self.trajectory.trajectory_states[0].final_state.q[GRIPPER_JOINT_INDEX] 
+                    self.trajectory.clear_states(self.q, self.qd)
+                    self.trajectory.add_state(
+                        TrajectoryState(
+                            final_state=ManipulatorState(
+                                q=q_state
+                            ),
+                            min_duration=JERK_RECOVERY_DURATION,
+                        ),
+                    )
+                    self._jerk_bad_count = 0
+                    self._jerk_latest_target = None
+
+                # Hold at actual position this tick
+                tau = self.gravity(self.q)
+                self.sendcmd(
+                    self.q, np.zeros_like(self.q), tau,
+                )
+                self._last_update_t = t
+                return
+            else:
+                self._jerk_bad_count = 0
+                self._jerk_latest_target = None
 
         # Grip failure check
         if self.trajectory.check_grip_failure(self.q):

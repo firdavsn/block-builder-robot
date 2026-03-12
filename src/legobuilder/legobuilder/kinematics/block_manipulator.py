@@ -322,7 +322,7 @@ class BlockManipulator:
         self,
         desired_state: ManipulatorState,
         q_seed=None,
-        visualize_elbow_down=False,
+        visualize_elbow_down=True,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Solve inverse kinematics for a desired end-effector pose.
 
@@ -400,12 +400,12 @@ class BlockManipulator:
             )
             self._animate_ik(history, desired_state)
 
-        # Enforce roll = desired_roll - base, wrapped to [-pi/2, pi/2]
+        # Enforce roll = desired_roll - base, wrapped to [-pi, pi]
         q[4] = desired_state.o[1] + q[0]
-        if q[4] > pi / 2:
-            q[4] -= pi
-        elif q[4] < -pi / 2:
-            q[4] += pi
+        if q[4] > pi:
+            q[4] -= 2 * pi
+        elif q[4] < -pi:
+            q[4] += 2 * pi
 
         return q, np.zeros_like(q)
 

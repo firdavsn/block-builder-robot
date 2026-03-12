@@ -178,7 +178,7 @@ class Trajectory:
         for state in iterator:
             self.add_state(state, prioritize=prioritize)
 
-    def clear_states(self, q_curr: np.ndarray):
+    def clear_states(self, q_curr: np.ndarray, qd_curr: np.ndarray):
         """Clear all queued states and hold at q_curr.
 
         Arguments
@@ -188,7 +188,7 @@ class Trajectory:
         """
         self.trajectory_states = deque([])
         self.q0 = q_curr
-        self.qd0 = np.zeros_like(q_curr)
+        self.qd0 = qd_curr
         self.logger.debug(
             "Cleared all trajectory states. Holding current position."
         )

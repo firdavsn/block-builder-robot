@@ -21,10 +21,12 @@ from typing import Callable
 # Handle both direct execution and module import
 try:
     from legobuilder.schemas import Color
+    from legobuilder.config import MAX_GRID_SIZE
 except ImportError:
     import os
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
     from schemas import Color
+    from config import MAX_GRID_SIZE
 
 
 VALID_COLORS = {'orange', 'yellow', 'blue', 'green', 'red'}
@@ -180,6 +182,22 @@ class AssemblyPlanVerifier:
         length = self.grid_size.get("length", 0)
         width = self.grid_size.get("width", 0)
         height = self.grid_size.get("height", 0)
+
+        max_l = MAX_GRID_SIZE["length"]
+        max_w = MAX_GRID_SIZE["width"]
+        max_h = MAX_GRID_SIZE["height"]
+        if length > max_l:
+            errors.append(
+                f"gridSize length {length} exceeds max {max_l}"
+            )
+        if width > max_w:
+            errors.append(
+                f"gridSize width {width} exceeds max {max_w}"
+            )
+        if height > max_h:
+            errors.append(
+                f"gridSize height {height} exceeds max {max_h}"
+            )
 
         for block in self.blocks:
             bid = block.get("id", "?")

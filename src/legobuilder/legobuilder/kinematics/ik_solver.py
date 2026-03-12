@@ -11,7 +11,8 @@ import csv
 import rclpy
 import numpy as np
 from rclpy.node import Node
-from std_msgs.msg import Bool
+import os
+from std_msgs.msg import Bool, Empty
 
 from legobuilder_interfaces.msg import IKRequestMsg, IKResponseMsg
 
@@ -23,7 +24,11 @@ from legobuilder.config import (
     JOINT_NAMES,
     HEARTBEAT_RATE,
     NUM_DOFS,
-    USE_ERROR_MAP
+    USE_ERROR_MAP,
+    BASE_MOTOR_POS,
+    CALIBRATE_Z,
+    CALIBRATE_XY,
+    USE_EXISTING_XY_CALIBRATIONS,
 )
 
 
@@ -47,8 +52,8 @@ class IKSolverNode(Node):
         Publisher for IKResponseMsg.
     pub_heartbeat : Publisher
         Heartbeat publisher (Bool at HEARTBEAT_RATE Hz).
-    offsets : dict[tuple[float, float], tuple[float, float]]
-        Calibration error map loaded from offsets.csv.
+    offsets : dict[tuple[float, float], tuple[float, float, float]]
+        Calibration error map loaded from offsets*.csv.
     """
 
     # ── Lifecycle ────────────────────────────────────────────────────
@@ -85,28 +90,118 @@ class IKSolverNode(Node):
         self.logger.info("IK Solver node initialized and running...")
 
         self.offsets = {}
-        if USE_ERROR_MAP:
-            self.get_offsets()
+        self.get_offsets()          # load default XY offsets from offsets_default.csv
+        if not CALIBRATE_XY and USE_EXISTING_XY_CALIBRATIONS:
+            self.get_offsets(path=self.XY_CALIBRATION_OUTPUT_PATH)
+        self.table_heights = {}
+
+        if CALIBRATE_Z:
+            self.create_subscription(
+                Empty, 'brain/z_calibration_ready',
+                self._recv_z_calibration_ready, 10,
+            )
+        if CALIBRATE_XY:
+            self.create_subscription(
+                Empty, 'brain/xy_calibration_ready',
+                self._recv_xy_calibration_ready, 10,
+            )
 
     # ── Public API ───────────────────────────────────────────────────
 
-    def get_offsets(self):
-        """Load calibration error offsets from offsets.csv.
+    XY_CALIBRATION_PATH = 'src/legobuilder/offsets/offsets_default.csv'
+    XY_CALIBRATION_OUTPUT_PATH = 'src/legobuilder/offsets/xy_calibrations.csv'
+
+    def get_offsets(self, path=None):
+        """Load calibration error offsets from offsets CSV.
 
         Populates self.offsets with a mapping from (x, y) target
-        positions to (offset_x, offset_y) corrections.
+        positions to (offset_x, offset_y, offset_z) corrections.
         """
-        with open(
-            'src/legobuilder/legobuilder/kinematics/offsets.csv', 'r'
-        ) as f:
+        path = path or self.XY_CALIBRATION_PATH
+        if not os.path.exists(path):
+            self.logger.info(
+                f"[IK] No xy-calibration file at {path}"
+            )
+            return
+        with open(path, 'r') as f:
             reader = csv.reader(f)
             for i, row in enumerate(reader):
                 if i == 0:
                     continue
-                x, y, placed_x, placed_y = map(float, row)
+                x, y, z, placed_x, placed_y, placed_z = map(float, row)
                 offset_x = x - placed_x
                 offset_y = y - placed_y
-                self.offsets[(x, y)] = (offset_x, offset_y)
+                offset_z = z - placed_z
+                self.offsets[(x, y)] = (offset_x, offset_y, offset_z)
+
+    Z_CALIBRATION_PATH = 'src/legobuilder/offsets/z_calibration.csv'
+
+    def load_z_offsets(self):
+        """Load z-calibration offsets from CSV written by Calibrator."""
+        if not os.path.exists(self.Z_CALIBRATION_PATH):
+            self.logger.info(
+                f"[IK] No z-calibration file at {self.Z_CALIBRATION_PATH}"
+            )
+            return
+        self.table_heights = {}
+        with open(self.Z_CALIBRATION_PATH, 'r') as f:
+            reader = csv.reader(f)
+            for i, row in enumerate(reader):
+                if i == 0:
+                    continue
+                if len(row) < 3:
+                    self.logger.warn(
+                        f"[IK] Skipping malformed row {i} in z-calibration CSV"
+                    )
+                    continue
+                r, z, table_height = float(row[0]), float(row[1]), float(row[2])
+                self.table_heights[(r, z)] = table_height
+        self.logger.info(
+            f"[IK] Loaded {len(self.table_heights)} z-calibration entries"
+        )
+
+    def _recv_z_calibration_ready(self, msg):
+        """Reload z-calibration offsets when signaled by brain."""
+        self.logger.info("[IK] Received z_calibration_ready — reloading offsets")
+        self.load_z_offsets()
+
+    def _recv_xy_calibration_ready(self, msg):
+        """Reload xy-calibration offsets when signaled by brain."""
+        self.logger.info("[IK] Received xy_calibration_ready — reloading offsets")
+        self.get_offsets(path=self.XY_CALIBRATION_OUTPUT_PATH)
+
+    def apply_z_offsets(self, p):
+        """Apply distance-weighted z offsets based on (r, z) proximity.
+
+        table_heights maps (r, z) to the measured table height at that
+        position.  The correction subtracts the interpolated table height
+        so that z=0 corresponds to the true table surface.
+        """
+        x, y, z = p
+
+        # Compute radial distance from base motor
+        rel_x = x - BASE_MOTOR_POS[0]
+        rel_y = y - BASE_MOTOR_POS[1]
+        r = np.sqrt(rel_x**2 + rel_y**2)
+
+        # Inverse-distance-weighted interpolation over calibration points
+        distances = {}
+        sum_weights = 0
+        for (r_cal, z_cal) in self.table_heights:
+            dist = np.sqrt((r - r_cal)**2 + (z - z_cal)**2)
+            if dist < 1e-8:
+                return np.array([x, y, z - self.table_heights[(r_cal, z_cal)]])
+            distances[(r_cal, z_cal)] = dist
+            sum_weights += 1 / dist
+
+        z_adj = z
+        for key, dist in distances.items():
+            weight = (1 / dist) / sum_weights if sum_weights > 0 else 0
+            z_adj -= weight * self.table_heights[key]
+
+        return np.array([x, y, z_adj])
+
+
 
     def apply_offsets(self, p):
         """Apply distance-weighted calibration offsets to position p.
@@ -122,26 +217,31 @@ class IKSolverNode(Node):
         Returns
         -------
         np.ndarray
-            Adjusted position [x_adj, y_adj, z].
+            Adjusted position [x_adj, y_adj, z_adj].
         """
-        x, y, _ = p
+        x, y, z = p
         distances = {}
         sum_weights = 0
-        for (ox, oy), (offset_x, offset_y) in self.offsets.items():
+        for (ox, oy), _ in self.offsets.items():
             dist = np.sqrt((x - ox) ** 2 + (y - oy) ** 2)
+            if dist < 1e-8:
+                ox_x, ox_y, ox_z = self.offsets[(ox, oy)]
+                return np.array([x + ox_x, y + ox_y, z + ox_z])
             distances[(ox, oy)] = dist
             sum_weights += 1 / dist
 
         x_adj = x.copy()
         y_adj = y.copy()
+        z_adj = z.copy()
         for (ox, oy), dist in distances.items():
             weight = (
                 1 / dist / sum_weights if sum_weights > 0 else 0
             )
-            offset_x, offset_y = self.offsets[(ox, oy)]
+            offset_x, offset_y, offset_z = self.offsets[(ox, oy)]
             x_adj += weight * offset_x
             y_adj += weight * offset_y
-        return np.array([x_adj, y_adj, p[2]])
+            z_adj += weight * offset_z
+        return np.array([x_adj, y_adj, z_adj])
 
     # ── Callbacks ────────────────────────────────────────────────────
 
@@ -216,8 +316,11 @@ class IKSolverNode(Node):
                     p = np.array(
                         msg.positions[i * 3:(i + 1) * 3]
                     )
-                    if USE_ERROR_MAP:
-                        p = self.apply_offsets(p)
+                    if not msg.in_calibration:
+                        if USE_ERROR_MAP:
+                            p = self.apply_offsets(p)
+                        if CALIBRATE_Z and self.table_heights:
+                            p = self.apply_z_offsets(p)
                     tilt = msg.tilts[i]
                     roll = msg.rolls[i]
                     gripper_open = msg.gripper_open[i]

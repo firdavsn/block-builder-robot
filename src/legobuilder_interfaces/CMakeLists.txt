@@ -27,9 +27,12 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/IKRequestMsg.msg"
   "msg/IKResponseMsg.msg"
   "msg/ScanRequestMsg.msg"
-  "msg/WorldmapDetectRequestMsg.msg"
   "msg/GripCheckRequestMsg.msg"
   "msg/GripCheckResponseMsg.msg"
+  "msg/TableHeightMsg.msg"
+  "msg/TableHeightRequestMsg.msg"
+  "msg/CalibrationXYMsg.msg"
+  "msg/GridCoordsMsg.msg"
   DEPENDENCIES geometry_msgs std_msgs
 )
 

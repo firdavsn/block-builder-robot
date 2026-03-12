@@ -21,3 +21,6 @@ bool[] needs_ik            # N flags: true = solve IK, false = use q_preset
 float64[] min_durations    # N durations
 float64[] delay_befores    # N delays
 float64[] delay_afters     # N delays
+
+# Calibration flag — skip offset application when true
+bool in_calibration false

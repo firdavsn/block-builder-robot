@@ -196,7 +196,7 @@ class PrecomputeManager:
             return
 
         if not success:
-            self.logger.debug(
+            self.logger.info(
                 f"Precompute IK request {request_id} failed"
             )
             self._precompute_ik_id = None

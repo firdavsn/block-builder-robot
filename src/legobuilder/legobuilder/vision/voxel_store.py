@@ -103,8 +103,8 @@ class VoxelStore:
 
         self._voxels: dict[tuple[int, int, int], int] = {}
         self._data = np.zeros(self._capacity, dtype=VOXEL_DTYPE)
-
         self._scan_index: int = 0
+        self.table_height: float = 0 # Most recent detection of table height
 
     def reset(self) -> None:
         """Clear all voxels and re-initialise storage to initial capacity."""
@@ -595,11 +595,17 @@ class VoxelStore:
             self._apply_frustum_miss(T_world_camera, observed_mask)
             self._maybe_prune()
             return 0
+        
+        # ── 5. Calibrate z to table height ───────────────────────────
+        table_height = self._determine_table_height(points_world)
+        self.table_height = table_height
+        # self.logger.info(f"table_height : {table_height}")
+        points_world[:, 2] -= table_height
 
-        # ── 5. Voxelise ──────────────────────────────────────────────
+        # ── 6. Voxelise ──────────────────────────────────────────────
         voxel_keys = self._world_to_voxel(points_world)
 
-        # ── 6. Deduplicate (last-write-wins for colour) ──────────────
+        # ── 7. Deduplicate (last-write-wins for colour) ──────────────
         unique_keys, inverse = np.unique(
             voxel_keys, axis=0, return_inverse=True
         )
@@ -607,7 +613,7 @@ class VoxelStore:
         last_colors = np.zeros((n_unique, 3), dtype=np.float32)
         last_colors[inverse] = colors  # last-write-wins
 
-        # ── 6b. Per-voxel averaged measurements (Kalman) ─────────────
+        # ── 7b. Per-voxel averaged measurements (Kalman) ─────────────
         if self._config.kalman_enabled:
             mean_positions = np.zeros((n_unique, 3), dtype=np.float64)
             point_counts = np.zeros(n_unique, dtype=np.int32)
@@ -615,7 +621,7 @@ class VoxelStore:
             np.add.at(point_counts, inverse, 1)
             mean_positions /= point_counts[:, np.newaxis]
 
-        # ── 7. Separate existing vs new voxels ────────────────────────
+        # ── 8. Separate existing vs new voxels ────────────────────────
         existing_indices = []  # structured-array indices for existing voxels
         existing_unique = []   # which unique-key row maps to existing
         new_unique = []        # which unique-key row is new
@@ -631,7 +637,7 @@ class VoxelStore:
             else:
                 new_unique.append(i)
 
-        # ── 8. Hit update with clamping (existing voxels) ─────────────
+        # ── 9. Hit update with clamping (existing voxels) ─────────────
         if existing_indices:
             ei = np.array(existing_indices, dtype=np.intp)
             eu = np.array(existing_unique, dtype=np.intp)
@@ -695,7 +701,7 @@ class VoxelStore:
                     self._data['kf_var'][rst_ei] = var_init
                     self._data['kf_n'][rst_ei] = 1
 
-        # ── 9. Insert new voxels ─────────────────────────────────────
+        # ── 10. Insert new voxels ─────────────────────────────────────
         old_size = self._size
         n_new = len(new_unique)
         if n_new > 0:
@@ -736,20 +742,20 @@ class VoxelStore:
 
             self._size = end
 
-        # ── 10. Build observed_mask ──────────────────────────────────
+        # ── 11. Build observed_mask ──────────────────────────────────
         observed_mask = np.zeros(self._size, dtype=bool)
         if existing_indices:
             observed_mask[np.array(existing_indices, dtype=np.intp)] = True
         if n_new > 0:
             observed_mask[old_size:self._size] = True
 
-        # ── 11. Frustum miss ─────────────────────────────────────────
+        # ── 12. Frustum miss ─────────────────────────────────────────
         self._apply_frustum_miss(T_world_camera, observed_mask)
 
-        # ── 12. Periodic pruning ─────────────────────────────────────
+        # ── 13. Periodic pruning ─────────────────────────────────────
         self._maybe_prune()
 
-        # ── 13. Z-remainder filtering and memory eviction ─────────
+        # ── 14. Z-remainder filtering and memory eviction ─────────
         self._apply_z_remainder_filter()
         self._evict_if_needed()
 
@@ -1045,3 +1051,17 @@ class VoxelStore:
         new_data[:self._size] = self._data[:self._size]
         self._data = new_data
         self._capacity = new_cap
+
+    def _determine_table_height(self, points_world: np.ndarray) -> float:
+        """Estimate table surface Z from world-frame points near z=0."""
+        z_vals = points_world[:, 2]
+        table_mask = z_vals < BLOCK_SIZE / 2
+        table_z = z_vals[table_mask]
+        if len(table_z) == 0:
+            return 0.0
+        table_z_sorted = np.sort(table_z)
+        q1 = int(len(table_z_sorted) * 0.25)
+        q3 = int(len(table_z_sorted) * 0.75)
+        if q1 == q3:
+            return float(np.median(table_z_sorted))
+        return float(np.mean(table_z_sorted[q1:q3]))
