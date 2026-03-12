@@ -29,7 +29,6 @@ from legobuilder.config import (
     PLACEMENT_VERIFICATION,
     GRIP_CONNECTION_DETECTION,
     CONNECTION_DETECTION_TIMEOUT,
-    CONNECTION_DETECTION_RADIUS,
     CONNECTION_DROP_HEIGHT,
     GRIPPER_MOTOR_CLOSED_RAD,
     IDLE_CHOMP,
@@ -41,7 +40,6 @@ from legobuilder.config import (
     GRIPPER_MOTOR_OPEN_RAD,
     Q_CONNECTION_CHECK,
     PICK_TILT,
-    CONNECTION_DETECTION_POS
 )
 
 from legobuilder_interfaces.msg import (
@@ -87,7 +85,7 @@ class BuildPipeline:
         destroy_timer_fn: Callable[[object], None],
         get_t_fn: Callable[[], float],
         fkin_all_fn: Callable[[np.ndarray], dict],
-        publish_connection_detection_fn: Callable[[bool], None],
+        request_connection_check_fn: Callable[[], str],
         # --- Domain objects ---
         structure: Optional[BlockStructure],
         logger,
@@ -129,7 +127,7 @@ class BuildPipeline:
         self._destroy_timer = destroy_timer_fn
         self._get_t = get_t_fn
         self._fkin_all = fkin_all_fn
-        self._publish_connection_detection = publish_connection_detection_fn
+        self._request_connection_check = request_connection_check_fn
 
         self.structure = structure
         self.logger = logger
@@ -154,8 +152,8 @@ class BuildPipeline:
         self._grip_check_counter: int = 0
         self._pending_grip_check_id: str | None = None
         self._grip_check_timer = None
-        self.requesting_connection_objs: bool = False
-        self._connection_detection_t0: float = 0.0
+        self._connection_check_counter: int = 0
+        self._pending_connection_check_id: str | None = None
         self._connection_detection_timer = None
 
         self._idle_since: float | None = None
@@ -654,6 +652,7 @@ class BuildPipeline:
                     qd=np.zeros_like(state_q),
                 ),
                 min_duration=DURATION / 2,
+                delay_after=10
             ),
         ]
 
@@ -664,83 +663,66 @@ class BuildPipeline:
         self.executing_trajectory = True
 
     def run_connection_detection_check(self) -> None:
-        """Start listening for contours after reaching detection pose."""
+        """Send a connection check request to the detector."""
         self.logger.info(
             "Running grip connection detection check"
         )
-        self._publish_connection_detection(True)
-        self.requesting_connection_objs = True
-        self._connection_detection_t0 = self._get_t()
-        self._connection_detection_timer = self._create_timer(
-            CONNECTION_DETECTION_TIMEOUT,
-            self._on_connection_detection_timeout,
-        )
+        request_id = self._request_connection_check()
+        if request_id is not None:
+            self._pending_connection_check_id = request_id
+            self._connection_detection_timer = self._create_timer(
+                CONNECTION_DETECTION_TIMEOUT,
+                self._on_connection_detection_timeout,
+            )
+        else:
+            self.logger.warn(
+                "Connection check unavailable, proceeding to approach"
+            )
+            self.proceed_to_approach()
 
-    def receive_connection_objects(self, objects) -> None:
-        """Inspect detected objects for connected blocks near gripper.
+    def on_connection_check_response(self, request_id, nearby_count):
+        """Handle a connection check response from the detector.
 
         Arguments
         ---------
-        objects : list[Object]
-            Detected objects converted from contour messages.
+        request_id : str
+            Correlation ID from the request.
+        nearby_count : int
+            Number of blocks detected near the connection position.
         """
-        if not self.requesting_connection_objs:
+        if request_id != self._pending_connection_check_id:
             return
-
-        # Wait for detector to switch to connection detection mode
-        CONNECTION_DETECTION_SETTLE = 0.3
-        if self._get_t() - self._connection_detection_t0 < CONNECTION_DETECTION_SETTLE:
-            return
-
-        self.requesting_connection_objs = False
-        self._publish_connection_detection(False)
+        self._pending_connection_check_id = None
         if self._connection_detection_timer is not None:
             self._connection_detection_timer.cancel()
             self._destroy_timer(self._connection_detection_timer)
             self._connection_detection_timer = None
 
-        # Count block objects near the gripper
-        nearby_count = 0
-        for obj in objects:
-            if not obj.obj_type.is_block():
-                continue
-            dx = obj.center_xyz[0] - CONNECTION_DETECTION_POS[0]
-            dy = obj.center_xyz[1] - CONNECTION_DETECTION_POS[1]
-            if (dx * dx + dy * dy) <= CONNECTION_DETECTION_RADIUS ** 2:
-                self.logger.info(f"Detected block at {obj.center_xyz[0]:.3f}, {obj.center_xyz[1]:.3f}")
-                nearby_count += 1
-
         self.logger.info(
-            f"Connection detection: {nearby_count} block(s) near gripper"
+            f"Connection check: {nearby_count} block(s) near gripper"
         )
 
         if nearby_count > 1:
-            self._complete_connection_drop(objects)
+            self._complete_connection_drop()
         else:
             self.proceed_to_approach()
 
     def _on_connection_detection_timeout(self) -> None:
-        """Handle timeout waiting for contour data — proceed (fail-open)."""
+        """Handle timeout waiting for connection check response — proceed (fail-open)."""
         self.logger.warn(
             "Connection detection timed out, proceeding to approach"
         )
-        self.requesting_connection_objs = False
-        self._publish_connection_detection(False)
+        self._pending_connection_check_id = None
         if self._connection_detection_timer is not None:
             self._connection_detection_timer.cancel()
             self._destroy_timer(self._connection_detection_timer)
             self._connection_detection_timer = None
         self.proceed_to_approach()
 
-    def _complete_connection_drop(self, objects) -> None:
+    def _complete_connection_drop(self) -> None:
         """Drop connected blocks near the original pickup position.
 
-        Follows the same pattern as _complete_clearing_drop.
-
-        Arguments
-        ---------
-        objects : list[Object]
-            Detected objects used for clearance calculation.
+        Drops at a fixed offset from the original pickup position.
         """
         from legobuilder.config import grip_check_roll as get_grip_check_roll
 
@@ -750,38 +732,15 @@ class BuildPipeline:
 
         p_pick = self._pickup_context['p_pick']
 
-        # Gather detected block positions for clearance
-        detected_positions = []
-        for obj in objects:
-            if obj.obj_type.is_block():
-                detected_positions.append(
-                    np.array([obj.center_xyz[0], obj.center_xyz[1]])
-                )
-
-        # Generate 4 candidate XY positions at ±5cm offsets from p_pick
-        candidates = [
-            p_pick[:2] + np.array([0.05, 0]),
-            p_pick[:2] + np.array([-0.05, 0]),
-            p_pick[:2] + np.array([0, 0.05]),
-            p_pick[:2] + np.array([0, -0.05]),
-        ]
-
-        # Select candidate maximizing min-distance from detected blocks
-        best_drop_xy = p_pick[:2].copy()
-        max_min_dist = 0.0
-        for cand in candidates:
-            if cand[0] <= 0 or cand[1] <= 0:
-                continue
-            min_dist = float('inf')
-            for pos in detected_positions:
-                d = np.linalg.norm(cand - pos)
-                min_dist = min(min_dist, d)
-            if min_dist > max_min_dist:
-                max_min_dist = min_dist
-                best_drop_xy = cand
+        # Drop at a fixed offset from the pickup position
+        drop_xy = p_pick[:2] + np.array([0.05, 0])
+        if drop_xy[0] <= 0:
+            drop_xy[0] = p_pick[0]
+        if drop_xy[1] <= 0:
+            drop_xy[1] = p_pick[1]
 
         drop_p = np.array([
-            best_drop_xy[0], best_drop_xy[1], CONNECTION_DROP_HEIGHT
+            drop_xy[0], drop_xy[1], CONNECTION_DROP_HEIGHT
         ])
         drop_o = np.array([
             PICK_TILT,
@@ -1114,8 +1073,7 @@ class BuildPipeline:
         self.occlusion_footprint = []
         self._primary_ik_id = None
         self._primary_ik_data = None
-        self.requesting_connection_objs = False
-        self._publish_connection_detection(False)
+        self._pending_connection_check_id = None
         if self._connection_detection_timer is not None:
             self._connection_detection_timer.cancel()
             self._destroy_timer(self._connection_detection_timer)

@@ -21,6 +21,7 @@ from legobuilder.vision.detection import Detector, DetectorConfig
 from legobuilder.vision.world_map import WorldMap
 from legobuilder.vision import ros_bridge as det_ros_bridge
 from legobuilder.vision import grip_check_handler
+from legobuilder.vision import connection_check_handler
 from legobuilder.kinematics.kinematic_chain import KinematicChain
 from legobuilder.kinematics.transform_utils import T_from_Rp
 from legobuilder.config import (
@@ -44,11 +45,13 @@ from legobuilder.config import (
     PUBLISH_DETECTOR_IMAGES,
     PUBLISH_DETECTOR_POINTCLOUDS,
     LOW_COMPUTE_MODE,
+    GRIP_CONNECTION_DETECTION,
 )
 from legobuilder.schemas import Color
 from legobuilder_interfaces.msg import (
     ContourInfoArray, ScanRequestMsg,
     GripCheckRequestMsg, GripCheckResponseMsg,
+    ConnectionCheckRequestMsg, ConnectionCheckResponseMsg,
     TableHeightMsg, TableHeightRequestMsg,
     CalibrationXYMsg, GridCoordsMsg,
 )
@@ -134,12 +137,6 @@ class DetectorNode(Node):
             self.recv_manipulator_heartbeat, 10)
         self.create_timer(1.0 / HEARTBEAT_RATE, self.heartbeat_tick)
 
-        self._connection_detection_active = False
-        self.create_subscription(
-            Bool, 'brain/connection_detection',
-            self._recv_connection_detection, 10,
-        )
-
         self.bridge = cv_bridge.CvBridge()
 
         # Queue size 1: only process the most recent frame
@@ -223,6 +220,17 @@ class DetectorNode(Node):
             self.detector.init_depth_anything_model(
                 DEPTH_ANYTHING_MODEL_ID, DEPTH_SERVER_URL)
 
+        # ── Connection Check ────────────────────────────────
+        self._pending_connection_check_id = None
+        if GRIP_CONNECTION_DETECTION:
+            self.create_subscription(
+                ConnectionCheckRequestMsg,
+                'brain/connection_check_request',
+                self._recv_connection_check_request, 10)
+            self.pub_connection_check_response = self.create_publisher(
+                ConnectionCheckResponseMsg,
+                name + '/connection_check_response', 10)
+
         self.logger.info("Ball detector running...")
 
         # ── Calibration ─────────────────────────────────────
@@ -280,11 +288,6 @@ class DetectorNode(Node):
         if not was_online:
             self.logger.info("Manipulator is now online")
 
-    def _recv_connection_detection(self, msg: Bool):
-        """Track whether brain is in connection detection mode."""
-        self.logger.info(f"[RECV brain/connection_detection] active={msg.data}")
-        self._connection_detection_active = msg.data
-
     def heartbeat_tick(self):
         """Publish heartbeat and check for timed-out nodes."""
         t = self.get_t()
@@ -318,10 +321,19 @@ class DetectorNode(Node):
         self._overhead_frame_hsv = raw_frame_hsv
         self._overhead_frame_rgb = raw_frame.copy()
 
+        # Process pending connection check on this fresh frame
+        if self._pending_connection_check_id is not None:
+            request_id = self._pending_connection_check_id
+            self._pending_connection_check_id = None
+            response = connection_check_handler.handle_connection_check_request(
+                request_id, self.detector,
+                raw_frame.copy(), raw_frame_hsv.copy(),
+                self.clock.now().to_msg(), self.logger)
+            self.pub_connection_check_response.publish(response)
+
         contour_infos, segmentations = (
             self.detector.perceive_from_image(
                 raw_frame.copy(), raw_frame_hsv.copy(),
-                connection_detection=self._connection_detection_active,
             )
         )
 
@@ -1106,6 +1118,15 @@ class DetectorNode(Node):
             self.detector, self.clock.now().to_msg(),
             self.logger)
         self.pub_grip_check_response.publish(response)
+
+    def _recv_connection_check_request(
+        self, msg: ConnectionCheckRequestMsg,
+    ):
+        """Store request; handler runs on next fresh camera frame."""
+        self.logger.info(
+            f"[RECV brain/connection_check_request] id={msg.request_id}"
+            " — waiting for next frame")
+        self._pending_connection_check_id = msg.request_id
 
     def _recv_table_height_request(self, msg):
         table_height = self.world_map.get_table_height()

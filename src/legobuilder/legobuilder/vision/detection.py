@@ -297,7 +297,6 @@ class Detector:
         tuple[list[ContourInfo], arr]
             (contour_infos, segmentation_overlay).
         """
-        self.logger.info(f"connection_detection: {connection_detection}")
         segmentations = np.zeros(frame.shape, dtype=np.uint8)
 
         calibrated = self.mapper.ensure_valid_mapping(frame)

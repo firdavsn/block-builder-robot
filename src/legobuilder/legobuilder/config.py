@@ -166,7 +166,7 @@ Q_READY = np.array([
 ])
 
 Q_CONNECTION_CHECK = np.array([
-    0, 0, pi/2, pi/2, 0, GRIPPER_MOTOR_CLOSED_RAD,
+    -0.2, 0.2, pi/2, pi/2, 0.2, GRIPPER_MOTOR_CLOSED_RAD,
 ])
 
 # ── Block Separation ────────────────────────────────────────────────

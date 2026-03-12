@@ -29,6 +29,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ScanRequestMsg.msg"
   "msg/GripCheckRequestMsg.msg"
   "msg/GripCheckResponseMsg.msg"
+  "msg/ConnectionCheckRequestMsg.msg"
+  "msg/ConnectionCheckResponseMsg.msg"
   "msg/TableHeightMsg.msg"
   "msg/TableHeightRequestMsg.msg"
   "msg/CalibrationXYMsg.msg"

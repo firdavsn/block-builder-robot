@@ -31,6 +31,8 @@ from legobuilder_interfaces.msg import (
     ScanRequestMsg,
     GripCheckRequestMsg,
     GripCheckResponseMsg,
+    ConnectionCheckRequestMsg,
+    ConnectionCheckResponseMsg,
     TableHeightMsg,
     TableHeightRequestMsg,
     CalibrationXYMsg,
@@ -63,6 +65,7 @@ from legobuilder.config import (
     BLOCK_SIZE,
     CALIBRATE_Z,
     CALIBRATE_XY,
+    GRIP_CONNECTION_DETECTION,
 )
 
 from legobuilder.brain.object_proc import ObjectProcessor
@@ -303,10 +306,18 @@ class BrainNode(Node):
                 self._recv_grip_check_response, 10,
             )
 
-        # ── Connection detection signal ────────────────────────────────
-        self.pub_connection_detection = self.create_publisher(
-            Bool, name + '/connection_detection', 10,
-        )
+        # ── Connection check (conditional) ────────────────────────────
+        self.pub_connection_check_request = None
+        if GRIP_CONNECTION_DETECTION:
+            self.pub_connection_check_request = self.create_publisher(
+                ConnectionCheckRequestMsg,
+                name + '/connection_check_request', 10,
+            )
+            self.create_subscription(
+                ConnectionCheckResponseMsg,
+                'detector/connection_check_response',
+                self._recv_connection_check_response, 10,
+            )
 
         # ── Subscribers ───────────────────────────────────────────────
         self.create_subscription(
@@ -412,9 +423,7 @@ class BrainNode(Node):
             fkin_all_fn=lambda q: (
                 self.block_manipulator.fkin_all(q, recompute=True)
             ),
-            publish_connection_detection_fn=lambda active: (
-                self.pub_connection_detection.publish(Bool(data=active))
-            ),
+            request_connection_check_fn=self._request_connection_check,
             structure=structure,
             logger=self.logger,
             recovery_handler=self.recovery_handler,
@@ -482,6 +491,26 @@ class BrainNode(Node):
             request_id, self.clock.now().to_msg(),
         )
         self.pub_grip_check_request.publish(msg)
+        return request_id
+
+    def _request_connection_check(self):
+        """Send a connection check request.
+
+        Returns
+        -------
+        str or None
+            Request ID, or None if publisher is unavailable.
+        """
+        if (self.pub_connection_check_request is None
+                or not self.is_detector_online):
+            return None
+        self.pipeline._connection_check_counter += 1
+        request_id = (
+            f"conn_{self.pipeline._connection_check_counter}")
+        msg = ros_bridge.build_connection_check_request(
+            request_id, self.clock.now().to_msg(),
+        )
+        self.pub_connection_check_request.publish(msg)
         return request_id
 
     # ── Heartbeats ────────────────────────────────────────────────────
@@ -677,13 +706,6 @@ class BrainNode(Node):
                 and not self.calibrator.is_done):
             return
 
-        if self.pipeline.requesting_connection_objs:
-            objects = ros_bridge.convert_contour_msgs_to_objects(
-                msg.contours, self.get_t(), self.logger
-            )
-            self.pipeline.receive_connection_objects(objects)
-            return
-
         objects = ros_bridge.convert_contour_msgs_to_objects(
             msg.contours, self.get_t(), self.logger
         )
@@ -748,6 +770,15 @@ class BrainNode(Node):
             GRIP_LOW=GripCheckResponseMsg.GRIP_LOW,
             GRIP_HIGH=GripCheckResponseMsg.GRIP_HIGH,
             request_id=msg.request_id,
+        )
+
+    def _recv_connection_check_response(
+        self, msg: ConnectionCheckResponseMsg,
+    ):
+        """Forward connection check response to the pipeline."""
+        self.pipeline.on_connection_check_response(
+            request_id=msg.request_id,
+            nearby_count=msg.nearby_count,
         )
 
     # ── Structure markers ────────────────────────────────────────────

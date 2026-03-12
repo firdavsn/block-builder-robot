@@ -15,6 +15,7 @@ from legobuilder_interfaces.msg import (
     TrajectoryStateMsg,
     TrajectoryCommandMsg,
     GripCheckRequestMsg,
+    ConnectionCheckRequestMsg,
 )
 
 from legobuilder_interfaces.msg import ContourInfoMsg
@@ -240,6 +241,32 @@ def build_grip_check_request(
         A populated message ready to publish.
     """
     msg = GripCheckRequestMsg()
+    msg.header.stamp = stamp
+    msg.request_id = request_id
+    return msg
+
+
+# ── Connection check ────────────────────────────────────────────────
+
+def build_connection_check_request(
+    request_id: str,
+    stamp,
+) -> ConnectionCheckRequestMsg:
+    """Build a ConnectionCheckRequestMsg.
+
+    Arguments
+    ---------
+    request_id : str
+        Unique identifier for this connection check.
+    stamp
+        A ROS builtin_interfaces/Time message.
+
+    Returns
+    -------
+    ConnectionCheckRequestMsg
+        A populated message ready to publish.
+    """
+    msg = ConnectionCheckRequestMsg()
     msg.header.stamp = stamp
     msg.request_id = request_id
     return msg
