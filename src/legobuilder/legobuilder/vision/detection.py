@@ -297,6 +297,7 @@ class Detector:
         tuple[list[ContourInfo], arr]
             (contour_infos, segmentation_overlay).
         """
+        self.logger.info(f"connection_detection: {connection_detection}")
         segmentations = np.zeros(frame.shape, dtype=np.uint8)
 
         calibrated = self.mapper.ensure_valid_mapping(frame)
@@ -334,7 +335,10 @@ class Detector:
         if connection_detection:
                 cell_size = CONNECTION_DETECTION_CELL_SIZE
                 # Remove all contours with side lengths less than cell_size, as these are not the block raised to the camera
+                len_b = len(contours)
                 contours = [contour for contour in contours if cv2.contourArea(contour) >= cell_size ** 2]
+                len_a = len(contours)
+                self.logger.info(f"len_b: {len_b}, len_a: {len_a}")
         else:
             cell_size = 43  # Default value tuned for block detection
         for contour in contours:

@@ -677,8 +677,11 @@ class BrainNode(Node):
                 and not self.calibrator.is_done):
             return
 
-        if self.pipeline.requesting_contours:
-            self.pipeline.receive_contours(msg.contours)
+        if self.pipeline.requesting_connection_objs:
+            objects = ros_bridge.convert_contour_msgs_to_objects(
+                msg.contours, self.get_t(), self.logger
+            )
+            self.pipeline.receive_connection_objects(objects)
             return
 
         objects = ros_bridge.convert_contour_msgs_to_objects(

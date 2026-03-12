@@ -18,7 +18,6 @@ from legobuilder.brain.ros_bridge import apply_ik_solutions
 from legobuilder.schemas import ObjectType, Object
 
 from legobuilder.config import (
-    CONNECTION_DETECTION_CELL_SIZE,
     Q_READY,
     JOINT_NAMES,
     DURATION,
@@ -155,7 +154,8 @@ class BuildPipeline:
         self._grip_check_counter: int = 0
         self._pending_grip_check_id: str | None = None
         self._grip_check_timer = None
-        self.requesting_contours: bool = False
+        self.requesting_connection_objs: bool = False
+        self._connection_detection_t0: float = 0.0
         self._connection_detection_timer = None
 
         self._idle_since: float | None = None
@@ -669,48 +669,45 @@ class BuildPipeline:
             "Running grip connection detection check"
         )
         self._publish_connection_detection(True)
-        self.requesting_contours = True
+        self.requesting_connection_objs = True
+        self._connection_detection_t0 = self._get_t()
         self._connection_detection_timer = self._create_timer(
             CONNECTION_DETECTION_TIMEOUT,
             self._on_connection_detection_timeout,
         )
 
-    def receive_contours(self, contours) -> None:
-        """Inspect overhead camera contours for connected blocks near gripper.
+    def receive_connection_objects(self, objects) -> None:
+        """Inspect detected objects for connected blocks near gripper.
 
         Arguments
         ---------
-        contours : list[ContourInfoMsg]
-            Raw contour messages from the detector.
+        objects : list[Object]
+            Detected objects converted from contour messages.
         """
-        if not self.requesting_contours:
+        if not self.requesting_connection_objs:
             return
 
-        # Ensure that there are no contours with sizes less than the CELL_SIZE
-        for contour in contours:
-            if not contour.is_square:
-                continue
-            if contour.size_px < CONNECTION_DETECTION_CELL_SIZE:
-                self.logger.warn("Detected contour too small for reliable connection detection, continuing requesting")
-                # Continue requesting
-                return
+        # Wait for detector to switch to connection detection mode
+        CONNECTION_DETECTION_SETTLE = 0.3
+        if self._get_t() - self._connection_detection_t0 < CONNECTION_DETECTION_SETTLE:
+            return
 
-        self.requesting_contours = False
+        self.requesting_connection_objs = False
         self._publish_connection_detection(False)
         if self._connection_detection_timer is not None:
             self._connection_detection_timer.cancel()
             self._destroy_timer(self._connection_detection_timer)
             self._connection_detection_timer = None
 
-        # Count SQUARE contours near the gripper
+        # Count block objects near the gripper
         nearby_count = 0
-        for c in contours:
-            if not c.is_square:
+        for obj in objects:
+            if not obj.obj_type.is_block():
                 continue
-            dx = c.center_x - CONNECTION_DETECTION_POS[0]
-            dy = c.center_y - CONNECTION_DETECTION_POS[1]
+            dx = obj.center_xyz[0] - CONNECTION_DETECTION_POS[0]
+            dy = obj.center_xyz[1] - CONNECTION_DETECTION_POS[1]
             if (dx * dx + dy * dy) <= CONNECTION_DETECTION_RADIUS ** 2:
-                self.logger.info(f"Detected square contour at {c.center_x:.3f}, {c.center_y:.3f}")
+                self.logger.info(f"Detected block at {obj.center_xyz[0]:.3f}, {obj.center_xyz[1]:.3f}")
                 nearby_count += 1
 
         self.logger.info(
@@ -718,7 +715,7 @@ class BuildPipeline:
         )
 
         if nearby_count > 1:
-            self._complete_connection_drop(contours)
+            self._complete_connection_drop(objects)
         else:
             self.proceed_to_approach()
 
@@ -727,7 +724,7 @@ class BuildPipeline:
         self.logger.warn(
             "Connection detection timed out, proceeding to approach"
         )
-        self.requesting_contours = False
+        self.requesting_connection_objs = False
         self._publish_connection_detection(False)
         if self._connection_detection_timer is not None:
             self._connection_detection_timer.cancel()
@@ -735,15 +732,15 @@ class BuildPipeline:
             self._connection_detection_timer = None
         self.proceed_to_approach()
 
-    def _complete_connection_drop(self, contours) -> None:
+    def _complete_connection_drop(self, objects) -> None:
         """Drop connected blocks near the original pickup position.
 
-        Follows the same pattern as ``_complete_clearing_drop``.
+        Follows the same pattern as _complete_clearing_drop.
 
         Arguments
         ---------
-        contours : list[ContourInfoMsg]
-            Raw contour messages used for clearance calculation.
+        objects : list[Object]
+            Detected objects used for clearance calculation.
         """
         from legobuilder.config import grip_check_roll as get_grip_check_roll
 
@@ -753,13 +750,12 @@ class BuildPipeline:
 
         p_pick = self._pickup_context['p_pick']
 
-        # Gather detected block positions from contours for clearance
-        SHAPE_SQUARE = 2
+        # Gather detected block positions for clearance
         detected_positions = []
-        for c in contours:
-            if c.shape_type == SHAPE_SQUARE:
+        for obj in objects:
+            if obj.obj_type.is_block():
                 detected_positions.append(
-                    np.array([c.center_x, c.center_y])
+                    np.array([obj.center_xyz[0], obj.center_xyz[1]])
                 )
 
         # Generate 4 candidate XY positions at ±5cm offsets from p_pick
@@ -789,7 +785,7 @@ class BuildPipeline:
         ])
         drop_o = np.array([
             PICK_TILT,
-            0,
+            get_grip_check_roll(drop_p),
         ])
 
         drop_states = [
@@ -800,7 +796,7 @@ class BuildPipeline:
                     gripper_open=False,
                 ),
                 min_duration=DURATION,
-                delay_before=0.3,
+                delay_before=1,
             ),
             TrajectoryState(
                 final_state=ManipulatorState(
@@ -808,8 +804,8 @@ class BuildPipeline:
                     o=drop_o,
                     gripper_open=True,
                 ),
-                min_duration=0.5,
-                delay_before=0.3,
+                min_duration=1,
+                delay_before=0.5,
             ),
         ]
 
@@ -1118,7 +1114,7 @@ class BuildPipeline:
         self.occlusion_footprint = []
         self._primary_ik_id = None
         self._primary_ik_data = None
-        self.requesting_contours = False
+        self.requesting_connection_objs = False
         self._publish_connection_detection(False)
         if self._connection_detection_timer is not None:
             self._connection_detection_timer.cancel()

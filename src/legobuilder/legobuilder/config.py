@@ -62,12 +62,12 @@ BASE_MOTOR_POS = np.array([0.7623, 0.1016, 0.0254])
 # ── Gripper ─────────────────────────────────────────────────────────
 # Motor radians <-> URDF prismatic meters conversion.
 # In the URDF, higher prismatic value = fingers closer (closed).
-GRIPPER_MOTOR_CLOSED_RAD   = -0.3
+GRIPPER_MOTOR_CLOSED_RAD   = -0.4
 GRIPPER_MOTOR_OPEN_RAD     =  0.0
 GRIPPER_PRISMATIC_CLOSED_M =  0.015
 GRIPPER_PRISMATIC_OPEN_M   =  0.0
 GRIPPER_JOINT_INDEX = JOINT_NAMES.index("tip_slide")  # 5
-GRIP_FAILURE_POSITION_THRESHOLD = 0.05  # rad — within this of fully closed = empty
+GRIP_FAILURE_POSITION_THRESHOLD = 0.1  # rad — within this of fully closed = empty
 
 # ── Idle chomp animation ────────────────────────────────────────────
 IDLE_CHOMP               = True  # enable/disable idle gripper animation
@@ -121,11 +121,11 @@ GRIP_HIGH_THRESHOLD = 15.0  # block protrudes above this = HIGH (CALIBRATE)
 # Brain timeout waiting for grip check response
 GRIP_CHECK_TIMEOUT = 3.0  # seconds
 
-GRIP_CONNECTION_DETECTION = False
+GRIP_CONNECTION_DETECTION = True
 CONNECTION_DETECTION_TIMEOUT = 2.0   # seconds to wait for contour data
 CONNECTION_DETECTION_RADIUS = 0.2   # meters — FK radius to count blocks near gripper
 CONNECTION_DETECTION_POS = np.array([0.55, 0.7, 0.0]) # Detection position
-CONNECTION_DROP_HEIGHT = 0.20        # meters above table for drop
+CONNECTION_DROP_HEIGHT = 0.10        # meters above table for drop
 CONNECTION_DETECTION_CELL_SIZE = 150  # pixels — block cell size when arm is at detection pose (closer to camera)
 
 
@@ -615,7 +615,7 @@ class WorldMapConfig:
     kalman_process_noise: float = 1e-8       # Q: very low for static scene (blocks don't move)
     kalman_measurement_noise: float = 9e-6   # R: ~3mm std per axis (RealSense at 0.3-0.6m)
 
-PERPETUAL_SCAN_INTERVAL = 0.1  # seconds between map scans; None don't do a perpetual worldmap scan (intuitively)
+PERPETUAL_SCAN_INTERVAL = None  # seconds between map scans; None don't do a perpetual worldmap scan
 JOINT_STATE_BUFFER_DURATION = 1.0  # seconds of joint history for scan sync
 
 # Trapezoid ROI corners (normalized) for grip analysis
