@@ -13,7 +13,7 @@ import numpy as np
 from legobuilder.kinematics.trajectory import TrajectoryState
 from legobuilder.kinematics.block_manipulator import ManipulatorState
 
-from legobuilder.brain.block_structure import BlockStructure
+from legobuilder.brain.block_structure import BlockStructure, is_point_reachable
 from legobuilder.brain.ros_bridge import apply_ik_solutions
 from legobuilder.schemas import ObjectType, Object
 
@@ -30,12 +30,12 @@ from legobuilder.config import (
     GRIP_CONNECTION_DETECTION,
     CONNECTION_DETECTION_TIMEOUT,
     CONNECTION_DROP_HEIGHT,
-    GRIPPER_MOTOR_CLOSED_RAD,
     IDLE_CHOMP,
     IDLE_CHOMP_BURST_COUNT,
     IDLE_CHOMP_DURATION,
     IDLE_CHOMP_PAUSE,
     IDLE_CHOMP_INITIAL_DELAY,
+    IDLE_CHOMP_CLOSED_RAD,
     GRIPPER_JOINT_INDEX,
     GRIPPER_MOTOR_OPEN_RAD,
     Q_CONNECTION_CHECK,
@@ -158,6 +158,7 @@ class BuildPipeline:
 
         self._idle_since: float | None = None
         self._idle_chomp_timer = None
+        self._idle_chomp_active: bool = False
 
     # ── Idle chomp animation ──────────────────────────────────────────
 
@@ -173,9 +174,21 @@ class BuildPipeline:
         if elapsed >= IDLE_CHOMP_INITIAL_DELAY and self._idle_chomp_timer is None:
             self._start_idle_chomp()
 
+    def _needed_type_in_pile(self, detected_pile: list) -> bool:
+        """Check if the next needed block type is reachable in the pile."""
+        if self.structure is None or not self.structure.blocks_to_place:
+            return False
+        row, col, layer = self.structure.blocks_to_place[0]
+        target = self.structure.get_block(row, col, layer)
+        return any(
+            obj.obj_type == target and is_point_reachable(obj.center_xyz)
+            for obj in detected_pile
+        )
+
     def _cancel_idle_chomp(self) -> None:
         """Stop the idle chomp animation if active."""
         self._idle_since = None
+        self._idle_chomp_active = False
         if self._idle_chomp_timer is not None:
             self._destroy_timer(self._idle_chomp_timer)
             self._idle_chomp_timer = None
@@ -189,7 +202,7 @@ class BuildPipeline:
         ]
         for _ in range(IDLE_CHOMP_BURST_COUNT):
             q_closed = Q_READY.copy()
-            q_closed[GRIPPER_JOINT_INDEX] = GRIPPER_MOTOR_CLOSED_RAD
+            q_closed[GRIPPER_JOINT_INDEX] = IDLE_CHOMP_CLOSED_RAD
             states.append(TrajectoryState(
                 final_state=ManipulatorState(q=q_closed, gripper_open=False),
                 min_duration=IDLE_CHOMP_DURATION,
@@ -204,7 +217,27 @@ class BuildPipeline:
             states,
             TrajectoryCommandMsg.COMMAND_REPLACE,
         )
-        
+        self._idle_chomp_active = True
+
+        # First timer accounts for the DURATION move-to-ready.
+        # Subsequent bursts use a shorter steady-state period.
+        initial_delay = (
+            DURATION
+            + IDLE_CHOMP_BURST_COUNT * 2 * IDLE_CHOMP_DURATION
+            + IDLE_CHOMP_PAUSE
+        )
+        self._idle_chomp_timer = self._create_timer(
+            initial_delay, self._on_first_chomp_timer,
+        )
+
+    def _on_first_chomp_timer(self) -> None:
+        """Handle first timer fire: publish burst, switch to steady-state."""
+        if not self._idle_chomp_active:
+            return
+        if self._idle_chomp_timer is not None:
+            self._destroy_timer(self._idle_chomp_timer)
+            self._idle_chomp_timer = None
+        self._publish_chomp_burst_inner()
         burst_period = (
             IDLE_CHOMP_BURST_COUNT * 2 * IDLE_CHOMP_DURATION
             + IDLE_CHOMP_PAUSE
@@ -215,10 +248,16 @@ class BuildPipeline:
 
     def _publish_chomp_burst(self) -> None:
         """Publish one burst of open/close gripper states at Q_READY."""
+        if not self._idle_chomp_active:
+            return
+        self._publish_chomp_burst_inner()
+
+    def _publish_chomp_burst_inner(self) -> None:
+        """Build and publish one burst of open/close states."""
         states = []
         for _ in range(IDLE_CHOMP_BURST_COUNT):
             q_closed = Q_READY.copy()
-            q_closed[GRIPPER_JOINT_INDEX] = GRIPPER_MOTOR_CLOSED_RAD
+            q_closed[GRIPPER_JOINT_INDEX] = IDLE_CHOMP_CLOSED_RAD
             states.append(TrajectoryState(
                 final_state=ManipulatorState(q=q_closed, gripper_open=False),
                 min_duration=IDLE_CHOMP_DURATION,
@@ -285,7 +324,10 @@ class BuildPipeline:
                 self._mark_idle()
                 return
 
-            self._cancel_idle_chomp()
+            if not self._needed_type_in_pile(detected_pile):
+                self._mark_idle()
+            else:
+                self._cancel_idle_chomp()
             self.logger.debug(
                 f"Detected {len(detected_pile)} pile blocks"
             )
@@ -652,7 +694,6 @@ class BuildPipeline:
                     qd=np.zeros_like(state_q),
                 ),
                 min_duration=DURATION / 2,
-                delay_after=10
             ),
         ]
 

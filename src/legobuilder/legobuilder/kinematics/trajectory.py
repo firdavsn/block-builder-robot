@@ -234,10 +234,17 @@ class Trajectory:
             return False
 
         actual_gripper = actual_q[GRIPPER_JOINT_INDEX]
-        return (
+        is_fail = (
             abs(actual_gripper - GRIPPER_MOTOR_CLOSED_RAD)
             < GRIP_FAILURE_POSITION_THRESHOLD
         )
+        
+        # if is_fail:
+        #     self.logger.info(f"grip failed. actual_gripper: {actual_gripper:.2f}, abs diff: {abs(actual_gripper - GRIPPER_MOTOR_CLOSED_RAD):.2f}")
+        # else:
+        #     self.logger.info(f"grip didn't fail. actual_gripper: {actual_gripper:.2f}, abs diff: {abs(actual_gripper - GRIPPER_MOTOR_CLOSED_RAD):.2f}")
+        
+        return is_fail
 
     def get_update(
         self,

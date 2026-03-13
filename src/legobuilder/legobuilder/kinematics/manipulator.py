@@ -59,7 +59,8 @@ from legobuilder.config import (
     JERK_THRESHOLD_RAD,
     JERK_IGNORE_COUNT,
     JERK_RECOVERY_DURATION,
-    LOOP_GAP_RECOVERY
+    LOOP_GAP_RECOVERY,
+    GRIP_FAILURE_CONSECUTIVE_FRAMES,
 )
 
 from legobuilder_interfaces.msg import (
@@ -211,6 +212,8 @@ class ManipulatorNode(Node):
         )
 
         self.states_executed = 0
+        self._grip_failure_count: int = 0
+        self._grip_failure_published: bool = False
 
         # ── Heartbeats ───────────────────────────────────────────
         self.is_brain_online = False
@@ -803,14 +806,18 @@ class ManipulatorNode(Node):
                 self._jerk_bad_count = 0
                 self._jerk_latest_target = None
 
-        # Grip failure check
+        # Grip failure check (debounced)
         if self.trajectory.check_grip_failure(self.q):
-            self.publish_grip_failure()
-
-            # self.trajectory.clear_states(self.q)
-            # self.executing_trajectory = False
-            # self.was_executing = False
-            # q, qd = self.trajectory.get_update(t)
+            self._grip_failure_count += 1
+            # self.logger.info(f"_grip_failure_count: {self._grip_failure_count}")
+            if (self._grip_failure_count >= GRIP_FAILURE_CONSECUTIVE_FRAMES
+                    and not self._grip_failure_published):
+                self.publish_grip_failure()
+                self._grip_failure_published = True
+                # self.logger.info(f"publishing grip failure")
+        else:
+            self._grip_failure_count = 0
+            self._grip_failure_published = False
 
         # Count completed states
         queue_len_after = len(
