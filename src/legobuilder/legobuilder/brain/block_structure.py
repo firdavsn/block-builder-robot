@@ -781,7 +781,15 @@ class BlockStructure:
         target_block = self.get_block(row, col, layer)
         blocks_attached = 0
         clearing_obj = None
-        for detected_obj in detected_objects:
+        # Sort: fewer connections first, then closer to arm base
+        sorted_objects = sorted(
+            detected_objects,
+            key=lambda obj: (
+                len(obj.face_conns_xyzs),
+                np.linalg.norm(obj.center_xyz[:2] - BASE_MOTOR_POS[:2]),
+            ),
+        )
+        for detected_obj in sorted_objects:
             if detected_obj.obj_type == target_block:
                 num_connected_faces = len(detected_obj.face_conns_xyzs)
                 x, y = detected_obj.center_xyz[0], detected_obj.center_xyz[1]
@@ -793,7 +801,7 @@ class BlockStructure:
                 if num_connected_faces >= 2:
                     # Try to find a separable neighbor to clear first
                     clearing_obj = self.separator.find_clearing_target(
-                        detected_obj, detected_objects
+                        detected_obj, sorted_objects
                     )
                     if clearing_obj is None:
                         continue
