@@ -144,6 +144,10 @@ class DetectorNode(Node):
             Image, '/image_raw', self.process_image_contours, 1
         )
 
+        # Init early: KinematicChain.__init__ calls spin_once() which can
+        # fire process_image_contours before __init__ finishes.
+        self._pending_connection_check_id = None
+
         # ── 3D World Mapping ──────────────────────────────────────
         self.world_map = WorldMap(
             WorldMapConfig(), logger=self.logger)
@@ -221,7 +225,6 @@ class DetectorNode(Node):
                 DEPTH_ANYTHING_MODEL_ID, DEPTH_SERVER_URL)
 
         # ── Connection Check ────────────────────────────────
-        self._pending_connection_check_id = None
         if GRIP_CONNECTION_DETECTION:
             self.create_subscription(
                 ConnectionCheckRequestMsg,
