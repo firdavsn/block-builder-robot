@@ -79,6 +79,8 @@ class PrecomputeManager:
         self._precompute_ik_id: str | None = None
         self._precompute_ik_data: dict | None = None
         self.precomputed: tuple | None = None
+        self.target_cell: tuple | None = None
+        self.block_type = None
 
     # ── Queue management ──────────────────────────────────────────────
 
@@ -147,6 +149,8 @@ class PrecomputeManager:
 
         result = self.structure.plan_grasp(
             detected_objects=self.pending_objects,
+            target_cell=self.target_cell,
+            block_type=self.block_type,
         )
         obj, grasp_states, context = result
         if obj is None or grasp_states is None:
@@ -375,3 +379,5 @@ class PrecomputeManager:
         self.precomputed = None
         self._precompute_ik_id = None
         self._precompute_ik_data = None
+        self.target_cell = None
+        self.block_type = None

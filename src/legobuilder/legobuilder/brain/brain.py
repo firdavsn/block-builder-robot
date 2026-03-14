@@ -73,7 +73,7 @@ from legobuilder.brain.block_structure import BlockStructure
 from legobuilder.brain.build_pipeline import BuildPipeline
 from legobuilder.brain.recovery import RecoveryHandler
 from legobuilder.brain.precompute import PrecomputeManager
-from legobuilder.brain.verification import PlacementVerifier
+from legobuilder.brain.structure_scanner import StructureScanner
 from legobuilder.brain.calibration import Calibrator
 from legobuilder.brain import ros_bridge
 
@@ -220,10 +220,10 @@ class BrainNode(Node):
             enable_precompute=ENABLE_IK_PRECOMPUTE,
         )
 
-        # ── Placement verifier ──────────────────────────────────────────
-        self.placement_verifier = None
+        # ── Structure scanner ───────────────────────────────────────────
+        self.structure_scanner = None
         if PLACEMENT_VERIFICATION and structure is not None:
-            self.placement_verifier = PlacementVerifier(
+            self.structure_scanner = StructureScanner(
                 send_ik_request_fn=self._send_ik_request,
                 publish_trajectory_fn=self._publish_trajectory,
                 request_scan_fn=self._request_scan,
@@ -403,7 +403,7 @@ class BrainNode(Node):
                 get_current_q_fn=lambda: self._current_q,
             )
 
-        # ── Worldmap contour detections (for placement verification) ──
+        # ── Worldmap contour detections (for structure scanning) ────────
         if PLACEMENT_VERIFICATION and EE_DEPTH_SCAN:
             self.create_subscription(
                 ContourInfoArray,
@@ -428,7 +428,7 @@ class BrainNode(Node):
             logger=self.logger,
             recovery_handler=self.recovery_handler,
             precompute_manager=self.precompute_manager,
-            verifier=self.placement_verifier,
+            scanner=self.structure_scanner,
         )
 
         self.logger.info("Brain node initialized and running...")
@@ -620,10 +620,10 @@ class BrainNode(Node):
         """Periodically trigger the detector to integrate a depth scan."""
         if self.pipeline.executing_trajectory:
             return
-        # Don't auto-scan during verification (verifier has its own timer)
-        if (self.pipeline._build_phase in ('verify', 'recovery')
-                and self.placement_verifier is not None
-                and self.placement_verifier.is_active):
+        # Don't auto-scan during scanning (scanner has its own timer)
+        if (self.pipeline._build_phase == 'scan'
+                and self.structure_scanner is not None
+                and self.structure_scanner.is_active):
             return
         # Don't auto-scan during calibration
         if (self.calibrator is not None
@@ -644,15 +644,15 @@ class BrainNode(Node):
         self._scan_count += 1
 
     def _recv_worldmap_contours(self, msg: ContourInfoArray):
-        """Forward worldmap contour detections to the verifier."""
-        if (self.placement_verifier is None
-                or not self.placement_verifier.is_active):
+        """Forward worldmap contour detections to the scanner."""
+        if (self.structure_scanner is None
+                or not self.structure_scanner.is_active):
             return
 
         objects = ros_bridge.convert_contour_msgs_to_objects(
             msg.contours, self.get_t(), self.logger,
         )
-        self.placement_verifier.on_worldmap_detections(objects)
+        self.structure_scanner.on_worldmap_detections(objects)
 
     def _request_table_height(self):
         """Publish a table height request to the detector."""

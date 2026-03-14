@@ -34,7 +34,8 @@ from legobuilder.config import (
     PICK_Z_CLEARING,
     PICK_TILT,
     grip_check_roll as get_grip_check_roll,
-    wrap_roll
+    wrap_roll,
+    PILE_X_MIN,
 )
 
 
@@ -750,17 +751,27 @@ class BlockStructure:
 
     # ── 3-Phase trajectory planning ───────────────────────────────────
 
-    def plan_grasp(self, detected_objects: list[Object]):
+    def plan_grasp(
+        self,
+        detected_objects: list[Object],
+        target_cell: tuple | None = None,
+        block_type: ObjectType | None = None,
+    ):
         """Plan grasp trajectory: approach, descend, close, lift.
 
         Selects the first detected object whose type matches the
-        next block in blocks_to_place, then generates a 4-state
-        pick trajectory.
+        target block, then generates a 4-state pick trajectory.
 
         Arguments
         ---------
         detected_objects : list[Object]
             Currently visible pile objects.
+        target_cell : tuple or None
+            (row, col, layer) to place into. If None, reads from
+            blocks_to_place[0].
+        block_type : ObjectType or None
+            Type of block to pick. If None, reads from block_grid
+            at target_cell.
 
         Returns
         -------
@@ -774,11 +785,17 @@ class BlockStructure:
         # collision with other block, then before lifting up, rotate so that block is radially outward
         # then tilt to separate and pick up
 
-        if len(self.blocks_to_place) == 0:
+        if target_cell is not None:
+            row, col, layer = target_cell
+        elif len(self.blocks_to_place) > 0:
+            row, col, layer = self.blocks_to_place[0]
+        else:
             return None, None, None
 
-        row, col, layer = self.blocks_to_place[0]
-        target_block = self.get_block(row, col, layer)
+        if block_type is not None:
+            target_block = block_type
+        else:
+            target_block = self.get_block(row, col, layer)
         blocks_attached = 0
         clearing_obj = None
         # Sort: fewer connections first, then closer to arm base
@@ -793,7 +810,8 @@ class BlockStructure:
             if detected_obj.obj_type == target_block:
                 num_connected_faces = len(detected_obj.face_conns_xyzs)
                 x, y = detected_obj.center_xyz[0], detected_obj.center_xyz[1]
-                p_pick = np.array([x, y, PICK_Z])
+                center_z = detected_obj.center_xyz[2]
+                p_pick = np.array([x, y, center_z + BLOCK_SIZE / 4 + BLOCK_TOP_OFFSET])
 
                 if not is_point_reachable(p_pick):
                     continue
@@ -808,7 +826,8 @@ class BlockStructure:
                     # Plan grasp for the clearing target instead
                     obj = clearing_obj
                     x, y = obj.center_xyz[0], obj.center_xyz[1]
-                    p_pick = np.array([x, y, PICK_Z_CLEARING])
+                    center_z = obj.center_xyz[2]
+                    p_pick = np.array([x, y, center_z + BLOCK_TOP_OFFSET])
                     if not is_point_reachable(p_pick):
                         clearing_obj = None
                         continue
@@ -830,7 +849,11 @@ class BlockStructure:
             return None, None, None
 
         x, y = obj.center_xyz[0], obj.center_xyz[1]
-        pick_z = PICK_Z_CLEARING if clearing_obj is not None else PICK_Z
+        center_z = obj.center_xyz[2]
+        if clearing_obj is not None:
+            pick_z = center_z + BLOCK_TOP_OFFSET
+        else:
+            pick_z = center_z + BLOCK_SIZE / 4 + BLOCK_TOP_OFFSET
         p_pick = np.array([x, y, pick_z])
 
         pickup_roll = -obj.angle if obj.angle is not None else 0.0
@@ -892,10 +915,16 @@ class BlockStructure:
             states.extend(sep_states)
 
         # 4. Lift (roll aligned for grip check)
+        # Lift higher when picking from base grid area to avoid
+        # collision with structure blocks during wrist tilt.
+        grip_check_height = self.APPROACH_HEIGHT
+        if p_pick[0] <= PILE_X_MIN:
+            grip_check_height = self.APPROACH_HEIGHT * 2
+
         states.extend([
             TrajectoryState(
                 final_state=ManipulatorState(
-                    p=p_pick + np.array([0, 0, self.APPROACH_HEIGHT]),
+                    p=p_pick + np.array([0, 0, grip_check_height]),
                     o=np.array([
                         PICK_TILT + np.pi/4,
                         get_grip_check_roll(p_pick),

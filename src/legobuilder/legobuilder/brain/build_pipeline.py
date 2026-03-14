@@ -91,7 +91,7 @@ class BuildPipeline:
         logger,
         recovery_handler=None,
         precompute_manager=None,
-        verifier=None,
+        scanner=None,
     ):
         """Initialize the build pipeline with injected callbacks.
 
@@ -119,6 +119,8 @@ class BuildPipeline:
             Grip failure recovery handler (injected by BrainNode).
         precompute_manager : PrecomputeManager or None
             Queue and speculative IK manager (injected by BrainNode).
+        scanner : StructureScanner or None
+            Structure scanner for scan-first loop (injected by BrainNode).
         """
         self._send_ik_request = send_ik_request_fn
         self._publish_trajectory = publish_trajectory_fn
@@ -133,7 +135,7 @@ class BuildPipeline:
         self.logger = logger
         self._recovery = recovery_handler
         self._precompute_manager = precompute_manager
-        self._verifier = verifier
+        self._scanner = scanner
 
         self.executing_trajectory: bool = False
         self.occlusion_footprint: list[tuple[float, float, float]] = []
@@ -145,6 +147,14 @@ class BuildPipeline:
 
         self._cell_failure_counts: dict[tuple, int] = {}
         self._last_q: np.ndarray | None = None
+
+        # Scan-driven state
+        self._next_target_cell: tuple | None = None
+        self._next_block_type: ObjectType | None = None
+        self._in_hand_block: ObjectType | None = None
+        self._scan_unassigned: list | None = None
+        self._has_done_initial_scan: bool = False
+        self._detected_pile: list | None = None
 
         self._primary_ik_id: str | None = None
         self._primary_ik_data: dict | None = None
@@ -176,12 +186,20 @@ class BuildPipeline:
 
     def _needed_type_in_pile(self, detected_pile: list) -> bool:
         """Check if the next needed block type is reachable in the pile."""
-        if self.structure is None or not self.structure.blocks_to_place:
+        if self.structure is None:
+            return False
+        # Use scan-driven target if available
+        if self._next_block_type is not None:
+            return any(
+                obj.obj_type == self._next_block_type
+                for obj in detected_pile
+            )
+        if not self.structure.blocks_to_place:
             return False
         row, col, layer = self.structure.blocks_to_place[0]
         target = self.structure.get_block(row, col, layer)
         return any(
-            obj.obj_type == target and is_point_reachable(obj.center_xyz)
+            obj.obj_type == target
             for obj in detected_pile
         )
 
@@ -290,7 +308,7 @@ class BuildPipeline:
         is_manipulator_online : bool
             True if both manipulator and IK solver are online.
         """
-        if self._build_phase in ('verify',):
+        if self._build_phase in ('scan',):
             return
 
         if not is_manipulator_online:
@@ -311,8 +329,11 @@ class BuildPipeline:
 
         detected_pile = [
             obj for obj in detected_objects
-            if obj.center_xyz[0] > PILE_X_MIN and obj.obj_type.is_block()
+            if obj.center_xyz[0] > PILE_X_MIN and obj.obj_type.is_block() and is_point_reachable(obj.center_xyz)
         ]
+
+        # Store detected pile for process_next_object to use later
+        self._detected_pile = detected_pile
 
         if self.executing_trajectory or self._primary_ik_id is not None:
             if self._get_t() >= self._validation_grace_until:
@@ -322,6 +343,21 @@ class BuildPipeline:
         else:
             if not detected_pile:
                 self._mark_idle()
+                return
+
+            # Initial scan: on first detection with scanner, scan before picking
+            if (self._scanner is not None
+                    and not self._has_done_initial_scan):
+                self._has_done_initial_scan = True
+                self._cancel_idle_chomp()
+                self.logger.info(
+                    "First pile detection — triggering initial structure scan"
+                )
+                self._build_phase = 'scan'
+                self._scanner.start_scan(
+                    on_result=self._on_scan_result,
+                    skip_orbit=True,
+                )
                 return
 
             if not self._needed_type_in_pile(detected_pile):
@@ -404,6 +440,8 @@ class BuildPipeline:
             detected_objects=(
                 self._precompute_manager.pending_objects
             ),
+            target_cell=self._next_target_cell,
+            block_type=self._next_block_type,
         )
         obj, grasp_states, context = result
         if obj is None or grasp_states is None:
@@ -462,8 +500,8 @@ class BuildPipeline:
             self.on_approach_complete()
         elif self._build_phase == 'place':
             self.on_place_complete()
-        elif self._build_phase == 'verify':
-            self._verifier.on_trajectory_complete()
+        elif self._build_phase == 'scan':
+            self._scanner.on_trajectory_complete()
         elif self._build_phase == 'clearing_drop':
             self._pickup_context = None
             self._build_phase = None
@@ -872,7 +910,7 @@ class BuildPipeline:
 
         will_verify = (
             PLACEMENT_VERIFICATION
-            and self._verifier is not None
+            and self._scanner is not None
         )
 
         place_states = self.structure.plan_placement(
@@ -892,25 +930,19 @@ class BuildPipeline:
     # ── Phase 3: Place ────────────────────────────────────────────────
 
     def on_place_complete(self) -> None:
-        """Handle place completion: verify or confirm placement."""
+        """Handle place completion: scan structure or confirm placement."""
         self.logger.debug(
             "Place phase complete"
         )
 
         if (PLACEMENT_VERIFICATION
-                and self._verifier is not None
-                and self._pickup_context is not None):
-            target_cell = self._pickup_context.get('target_cell')
-            # Verify every placement including first block (grid-occupancy matching)
-            if target_cell is not None:
-                self._build_phase = 'verify'
-                self.executing_trajectory = False
-                self._verifier.start_verification(
-                    target_cell=target_cell,
-                    pickup_context=self._pickup_context,
-                    on_result=self.on_verification_result,
-                )
-                return
+                and self._scanner is not None):
+            self._build_phase = 'scan'
+            self.executing_trajectory = False
+            self._scanner.start_scan(
+                on_result=self._on_scan_result,
+            )
+            return
 
         self._confirm_and_advance()
 
@@ -924,46 +956,54 @@ class BuildPipeline:
         self._precompute_manager.clear()
         self.process_next_object()
 
-    def on_verification_result(self, result: str) -> None:
-        """Handle verification outcome from PlacementVerifier.
+    def _on_scan_result(self, result) -> None:
+        """Handle scan result from StructureScanner.
+
+        Updates placed_grid, stores target info, and triggers
+        the next grasp from the pile (or misplaced block re-grasp).
 
         Arguments
         ---------
-        result : str
-            'verified' or 'failed'.
+        result : ScanResult
+            Contains placed_grid, target_cell, block_type,
+            unassigned, and in_hand_block.
         """
-        if result == 'verified':
-            self.logger.debug(
-                "Placement verified, confirming"
-            )
-            self._confirm_and_advance()
-        else:
-            cell = tuple(self._pickup_context['target_cell'])
-            self._cell_failure_counts[cell] = (
-                self._cell_failure_counts.get(cell, 0) + 1
-            )
-            count = self._cell_failure_counts[cell]
-            if count > MAX_CELL_REQUEUES:
-                self.logger.warning(
-                    f"Cell {cell} failed {count} times, "
-                    f"skipping and advancing"
-                )
-                self.structure.confirm_block_placed()
-                self.pending_placement = None
-                self._build_phase = None
-                self._pickup_context = None
-                self._precompute_manager.clear()
-                self.process_next_object()
-            else:
-                self.logger.warning(
-                    f"Placement verification failed "
-                    f"({count}/{MAX_CELL_REQUEUES}), re-queuing block"
-                )
-                self.pending_placement = None
-                self._build_phase = None
-                self._pickup_context = None
-                self._precompute_manager.clear()
-                self.process_next_object()
+        # Write rebuilt state back to structure
+        self.structure.placed_grid = result.placed_grid
+
+        self.pending_placement = None
+        self._pickup_context = None
+        self._precompute_manager.clear()
+
+        if result.target_cell is None:
+            # Build complete
+            self.logger.info("Build complete — all cells filled")
+            self._build_phase = None
+            return
+
+        # Store target for grasp planning
+        self._next_target_cell = result.target_cell
+        self._next_block_type = result.block_type
+        self._in_hand_block = result.in_hand_block
+        self._scan_unassigned = result.unassigned
+        self._build_phase = None
+
+        # Prefer grasping an unassigned block matching the target type
+        matching_unassigned = None
+        if result.unassigned and result.block_type is not None:
+            for obj in result.unassigned:
+                if obj.obj_type == result.block_type:
+                    matching_unassigned = obj
+                    break
+
+        self._precompute_manager.target_cell = result.target_cell
+        self._precompute_manager.block_type = result.block_type
+
+        if matching_unassigned is not None:
+            self._precompute_manager.pending_objects = [matching_unassigned]
+
+        # Trigger pick from pile (or re-grasp misplaced block)
+        self.process_next_object()
 
     # ── IK response handling ──────────────────────────────────────────
 
@@ -990,10 +1030,10 @@ class BuildPipeline:
         q_solutions : list[float]
             Flat list of solved joint angles.
         """
-        # Route IK responses during verification/recovery to verifier
-        if (self._build_phase == 'verify'
-                and self._verifier is not None):
-            self._verifier.on_ik_response(
+        # Route IK responses during scanning to scanner
+        if (self._build_phase == 'scan'
+                and self._scanner is not None):
+            self._scanner.on_ik_response(
                 request_id, success, q_solutions,
             )
             return
@@ -1119,8 +1159,8 @@ class BuildPipeline:
             self._connection_detection_timer.cancel()
             self._destroy_timer(self._connection_detection_timer)
             self._connection_detection_timer = None
-        if self._verifier is not None and self._verifier.is_active:
-            self._verifier.reset()
+        if self._scanner is not None and self._scanner.is_active:
+            self._scanner.reset()
 
     # ── Contact / grip failure recovery ───────────────────────────────
 
@@ -1134,9 +1174,9 @@ class BuildPipeline:
             during recovery).
         """
         self._last_q = current_q
-        if self._build_phase == 'verify' and self._verifier is not None:
-            # Block was already physically placed — force-confirm it
-            self.structure.confirm_block_placed()
+        if self._build_phase == 'scan' and self._scanner is not None:
+            # Scan was in progress — just cancel it
+            pass
         self.clear_build_state()
 
         recovery_states = self._build_recovery_states(
@@ -1168,10 +1208,9 @@ class BuildPipeline:
             return
 
         self._last_q = current_q
-        if self._build_phase == 'verify' and self._verifier is not None:
-            # Delegate to verifier — it will retry the recovery grasp
-            self._verifier.on_grip_failure()
-            return
+        if self._build_phase == 'scan' and self._scanner is not None:
+            # Scan was in progress — just cancel and recover
+            pass
         self.clear_build_state()
 
         recovery_states = self._build_recovery_states(current_q)

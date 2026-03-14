@@ -71,7 +71,7 @@ GRIP_FAILURE_POSITION_THRESHOLD = 0.03  # rad — within this of fully closed = 
 GRIP_FAILURE_CONSECUTIVE_FRAMES = 10   # ticks at 100Hz = 100ms debounce
 
 # ── Idle chomp animation ────────────────────────────────────────────
-IDLE_CHOMP               = True  # enable/disable idle gripper animation
+IDLE_CHOMP               = False  # enable/disable idle gripper animation
 IDLE_CHOMP_BURST_COUNT   = 4     # open/close cycles per burst
 IDLE_CHOMP_DURATION      = 0.3   # seconds for each open or close motion
 IDLE_CHOMP_PAUSE         = 5.0   # seconds between bursts
