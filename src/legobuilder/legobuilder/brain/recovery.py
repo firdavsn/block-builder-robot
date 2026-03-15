@@ -143,7 +143,7 @@ class RecoveryHandler:
         self.logger.warning(
             f"Bad grip persists after "
             f"{self.max_retries} retries ({reason}), "
-            f"aborting to Q_READY"
+            f"aborting to Q_SCAN"
         )
         return None
 
@@ -207,6 +207,6 @@ class RecoveryHandler:
         self.logger.warning(
             f"Low grip persists after "
             f"{self.max_retries} retries ({reason}), "
-            f"aborting to Q_READY"
+            f"aborting to Q_SCAN"
         )
         return None

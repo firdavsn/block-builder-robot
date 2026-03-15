@@ -47,6 +47,7 @@ from legobuilder.kinematics.block_manipulator import (
 
 from legobuilder.config import (
     Q_READY,
+    Q_SCAN,
     JOINT_NAMES,
     HEARTBEAT_RATE,
     HEARTBEAT_TIMEOUT,
@@ -572,8 +573,8 @@ class BrainNode(Node):
             )
 
     def _on_calibration_complete(self):
-        """Return arm to Q_READY after calibration and signal IK solver."""
-        self.logger.info("Calibration complete — returning to Q_READY")
+        """Return arm to Q_SCAN after calibration and signal IK solver."""
+        self.logger.info("Calibration complete — returning to Q_SCAN")
         from std_msgs.msg import Empty
         if CALIBRATE_Z and hasattr(self, 'pub_z_calibration_ready'):
             self.pub_z_calibration_ready.publish(Empty())
@@ -585,7 +586,7 @@ class BrainNode(Node):
             [
                 TrajectoryState(
                     final_state=ManipulatorState(
-                        q=Q_READY.copy(),
+                        q=Q_SCAN.copy(),
                         qd=np.zeros(len(JOINT_NAMES)),
                     ),
                     min_duration=3.0,
