@@ -21,6 +21,7 @@ from legobuilder.config import (
     SEPARATION_RADIAL_NUDGE,
     grip_check_roll as get_grip_check_roll,
     wrap_roll,
+    PICK_Z
 )
 from legobuilder.schemas import Direction, Object
 from legobuilder.kinematics.trajectory import TrajectoryState

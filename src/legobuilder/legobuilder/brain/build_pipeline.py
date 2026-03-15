@@ -353,11 +353,11 @@ class BuildPipeline:
         )
 
     def _on_idle_scan_result(self, result) -> None:
-        """Handle idle scan result — update target state only.
+        """Handle idle scan result — update target state and pick unassigned.
 
-        Unlike _on_scan_result, does NOT call process_next_object().
-        The arm stays at Q_SCAN and waits for pile detection to
-        trigger grasping.
+        Updates placed_grid and target info.  If an unassigned block of
+        the needed type is found, cancels idle state and triggers pickup.
+        Otherwise the arm stays at Q_SCAN and waits for pile detection.
         """
         self.structure.placed_grid = result.placed_grid
         self._emit('structure_update', {
@@ -381,6 +381,22 @@ class BuildPipeline:
             f"Idle scan: next target {result.target_cell}, "
             f"type {result.block_type}"
         )
+
+        # Pick up an unassigned block matching the needed type
+        matching_unassigned = None
+        if result.unassigned and result.block_type is not None:
+            for obj in result.unassigned:
+                if obj.obj_type == result.block_type:
+                    matching_unassigned = obj
+                    break
+
+        if matching_unassigned is not None:
+            self.logger.info(
+                f"Idle scan: picking unassigned {matching_unassigned.obj_type.name}"
+            )
+            self._cancel_idle_chomp()
+            self._precompute_manager.pending_objects = [matching_unassigned]
+            self.process_next_object()
 
     def _cancel_idle_scan(self) -> None:
         """Stop periodic idle scanning."""
@@ -464,8 +480,21 @@ class BuildPipeline:
 
             if not self._needed_type_in_pile(detected_pile):
                 self._mark_idle()
+                return
             else:
                 self._cancel_idle_chomp()
+
+            # Prefer unassigned blocks from last scan over pile
+            if self._scan_unassigned and self._next_block_type is not None:
+                matching = [
+                    obj for obj in self._scan_unassigned
+                    if obj.obj_type == self._next_block_type
+                ]
+                if matching:
+                    self._precompute_manager.pending_objects = matching
+                    self.process_next_object()
+                    return
+
             self.logger.debug(
                 f"Detected {len(detected_pile)} pile blocks"
             )

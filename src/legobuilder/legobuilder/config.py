@@ -172,7 +172,7 @@ Q_READY = np.array([
 ])
 
 Q_SCAN = np.array([
-    -0.70, -0.05, 1.24, -1.09, 0, GRIPPER_MOTOR_OPEN_RAD,
+    0.70, -0.05, 1.24, -1.09, 0, GRIPPER_MOTOR_OPEN_RAD,
 ])
 
 Q_CONNECTION_CHECK = np.array([
