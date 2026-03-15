@@ -807,7 +807,7 @@ class ManipulatorNode(Node):
                 self._jerk_latest_target = None
 
         # Grip failure check (debounced)
-        if self.trajectory.check_grip_failure(self.q):
+        if self.trajectory.check_grip_failure(self.q, self.tau):
             self._grip_failure_count += 1
             # self.logger.info(f"_grip_failure_count: {self._grip_failure_count}")
             if (self._grip_failure_count >= GRIP_FAILURE_CONSECUTIVE_FRAMES
@@ -850,7 +850,6 @@ class ManipulatorNode(Node):
             q[roll_idx] = 0.0
             qd[roll_idx] = 0.0
             tau[GRIPPER_JOINT_INDEX] = TEST_GRIPPER_EFFORT
-
         self.sendcmd(q, qd, tau)
         self.logger.debug(
             f"[UPDATE t={t:.4f}] "
@@ -859,6 +858,11 @@ class ManipulatorNode(Node):
             f"{len(self.trajectory.trajectory_states)} "
             f"executing={self.executing_trajectory}"
         )
+        
+        # result_array = self.q - self.qc
+        # formatted_array_str = np.array2string(result_array, precision=2, floatmode='fixed')
+        # self.logger.info(f"q_act - q_cmd: {formatted_array_str}")
+
 
 
 # ── Entry Point ──────────────────────────────────────────────────────

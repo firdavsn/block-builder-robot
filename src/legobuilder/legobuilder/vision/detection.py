@@ -1089,7 +1089,6 @@ class Detector:
             short_start, short_end = bottom_left, bottom_right
             length, width = left_side_len, top_side_len
 
-        angle = rect_info.angle_px
         n_long = round(length / cell_size_approx)
         n_short = round(width / cell_size_approx)
         if n_long == 0 or n_short == 0:
@@ -1111,7 +1110,7 @@ class Detector:
                 theor_square = cv2.boxPoints((
                     (int(center_uv[0]), int(center_uv[1])),
                     (cell_size, cell_size),
-                    np.degrees(angle))
+                    np.degrees(rect_info.angle_px))
                 )
 
                 temp_mask = np.zeros(mask.shape, dtype=np.uint8)
@@ -1200,7 +1199,7 @@ class Detector:
                     size_px=cell_size,
                     corner_uvs=corner_uvs,
                     corner_xys=corner_xys,
-                    angle=angle,
+                    angle=rect_info.angle,
                     quaternion=rect_info.quaternion,
                     corner_conns_px=corner_conns_px,
                     face_conns_xyzs=face_conns_xyzs

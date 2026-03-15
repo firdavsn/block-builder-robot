@@ -67,6 +67,9 @@ class ScanResult:
     in_hand_block: Optional[ObjectType]
     """Type of first unassigned block, available for re-grasping."""
 
+    is_mistake: bool = False
+    """True if target_cell contains a wrong-color block that must be removed."""
+
 
 class StructureScanner:
     """Structure scanning FSM: overhead scan, optional orbit, state rebuild.
@@ -463,7 +466,7 @@ class StructureScanner:
             [det.obj_type for det in unassigned] if unassigned else None
         )
 
-        target_cell, block_type = next_target_block(
+        target_cell, block_type, is_mistake = next_target_block(
             self.structure.block_grid,
             placed_grid,
             unassigned_types=unassigned_types,
@@ -484,6 +487,7 @@ class StructureScanner:
             block_type=block_type,
             unassigned=unassigned,
             in_hand_block=in_hand_block,
+            is_mistake=is_mistake,
         )
 
         self.logger.info(
@@ -491,7 +495,8 @@ class StructureScanner:
             f"{int(np.count_nonzero(placed_grid))} cells matched, "
             f"{len(unassigned)} unassigned, "
             f"target_cell={target_cell}, "
-            f"block_type={block_type}"
+            f"block_type={block_type}, "
+            f"is_mistake={is_mistake}"
         )
 
         self._cleanup_timers()
