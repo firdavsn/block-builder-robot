@@ -23,6 +23,7 @@ from legobuilder.config import (
     DURATION,
     COLLISION_WAIT_DURATION,
     PILE_X_MIN,
+    PILE_CENTER,
     ARM_OCCLUSION_RADII,
     GRIP_FAILURE_RECOVERY,
     VISUAL_GRIP_CHECK,
@@ -40,6 +41,9 @@ from legobuilder.config import (
     GRIPPER_MOTOR_OPEN_RAD,
     Q_CONNECTION_CHECK,
     PICK_TILT,
+    BLOCK_SIZE,
+    BLOCK_TOP_OFFSET,
+    grip_check_roll as get_grip_check_roll,
 )
 
 from legobuilder_interfaces.msg import (
@@ -524,6 +528,16 @@ class BuildPipeline:
             self.logger.info(
                 "Connection drop complete, returning to Q_READY for rescan"
             )
+        elif self._build_phase == 'mistake_drop':
+            self._pickup_context = None
+            self._build_phase = 'scan'
+            self.executing_trajectory = False
+            self.logger.info(
+                "Mistake drop complete, triggering rescan"
+            )
+            self._scanner.start_scan(
+                on_result=self._on_scan_result,
+            )
         else:
             self.process_next_object()
 
@@ -540,6 +554,10 @@ class BuildPipeline:
         ctx = self._pickup_context
         if ctx and ctx.get('clearing'):
             self._complete_clearing_drop()
+            return
+
+        if ctx and ctx.get('mistake_removal'):
+            self._complete_mistake_drop()
             return
 
         if VISUAL_GRIP_CHECK:
@@ -561,27 +579,41 @@ class BuildPipeline:
         else:
             self.proceed_to_approach()
 
-    def _complete_clearing_drop(self) -> None:
-        """Drop a cleared neighbor block away from other detected blocks."""
-        self.logger.info(
-            "Clearing drop: releasing block and returning to Q_READY"
-        )
+    def _find_pile_drop_xy(self, reference_xy: np.ndarray) -> np.ndarray:
+        """Find an XY position in the pile that maximizes distance from
+        other detected blocks.
 
-        from legobuilder.config import grip_check_roll as get_grip_check_roll
-        p_pick = self._pickup_context['p_pick']
-        detected_objects = self._pickup_context.get('detected_objects') or []
+        Evaluates four candidate offsets around *reference_xy*, filters
+        to positions within the pile area, and returns the one whose
+        nearest neighbor is farthest away.
 
-        # Find drop position that maximizes distance from nearest detected block
-        best_drop_xy = p_pick[:2].copy()
+        Parameters
+        ----------
+        reference_xy : np.ndarray
+            2D [x, y] origin for candidate generation.
+
+        Returns
+        -------
+        np.ndarray
+            2D [x, y] of the best drop position.
+        """
+        detected_objects = self._detected_pile or []
+
+        best_xy = reference_xy.copy()
+        # Ensure the fallback is within the pile area
+        best_xy[0] = max(best_xy[0], PILE_X_MIN + 0.05)
+
         max_min_dist = 0.0
         candidates = [
-            p_pick[:2] + np.array([0.05, 0]),
-            p_pick[:2] + np.array([-0.05, 0]),
-            p_pick[:2] + np.array([0, 0.05]),
-            p_pick[:2] + np.array([0, -0.05]),
+            reference_xy + np.array([0.05, 0]),
+            reference_xy + np.array([-0.05, 0]),
+            reference_xy + np.array([0, 0.05]),
+            reference_xy + np.array([0, -0.05]),
         ]
         for cand in candidates:
-            if cand[0] <= 0 or cand[1] <= 0:
+            if cand[0] <= PILE_X_MIN or cand[1] <= 0:
+                continue
+            if not is_point_reachable(np.array([cand[0], cand[1], 0.0])):
                 continue
             min_dist = float('inf')
             for det_obj in detected_objects:
@@ -589,35 +621,122 @@ class BuildPipeline:
                 min_dist = min(min_dist, d)
             if min_dist > max_min_dist:
                 max_min_dist = min_dist
-                best_drop_xy = cand
+                best_xy = cand
 
-        drop_p = np.array([best_drop_xy[0], best_drop_xy[1], 0.1])
-        drop_o = np.array([
-            -np.pi * 3 / 4,  # PICK_TILT + pi/4 (matches lift state)
-            get_grip_check_roll(drop_p),
-        ])
+        return best_xy
 
-        drop_states = [
+    def _plan_gentle_place_states(
+        self, drop_xy: np.ndarray,
+    ) -> list[TrajectoryState]:
+        """Plan a gentle place trajectory: move above, descend, release, lift.
+
+        Parameters
+        ----------
+        drop_xy : np.ndarray
+            2D [x, y] target position for placing the block.
+
+        Returns
+        -------
+        list[TrajectoryState]
+            Trajectory states for the place sequence.
+        """
+        approach_height = self.structure.APPROACH_HEIGHT
+        place_z = BLOCK_SIZE / 2 + BLOCK_TOP_OFFSET
+        place_p = np.array([drop_xy[0], drop_xy[1], place_z])
+        place_o = np.array([PICK_TILT, get_grip_check_roll(place_p)])
+
+        return [
+            # 1. Move above drop position
             TrajectoryState(
                 final_state=ManipulatorState(
-                    p=drop_p,
-                    o=drop_o,
+                    p=place_p + np.array([0, 0, approach_height]),
+                    o=place_o,
+                    gripper_open=False,
+                ),
+                min_duration=DURATION,
+            ),
+            # 2. Descend to surface
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=place_p,
+                    o=place_o,
+                    gripper_open=False,
+                ),
+                min_duration=DURATION / 2,
+            ),
+            # 3. Release
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=place_p,
+                    o=place_o,
                     gripper_open=True,
                 ),
-                min_duration=0.5,
-                delay_before=0.3,
+                min_duration=self.structure.GRIPPER_DELAY,
+                delay_before=self.structure.GRIPPER_DELAY,
+            ),
+            # 4. Lift away
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=place_p + np.array([0, 0, approach_height]),
+                    o=place_o,
+                    gripper_open=True,
+                ),
+                min_duration=DURATION / 2,
             ),
         ]
 
+    def _complete_clearing_drop(self) -> None:
+        """Gently place a cleared neighbor block in the least occupied
+        region of the pile."""
+        self.logger.info(
+            "Clearing place: setting block down in pile"
+        )
+
+        p_pick = self._pickup_context['p_pick']
+        drop_xy = self._find_pile_drop_xy(p_pick[:2].copy())
+
+        place_states = self._plan_gentle_place_states(drop_xy)
+
         request_id = self._send_ik_request(
-            drop_states, IKRequestMsg.REQUEST_PRIMARY,
+            place_states, IKRequestMsg.REQUEST_PRIMARY,
         )
         self._primary_ik_id = request_id
         self._primary_ik_data = {
-            'trajectory_states': drop_states,
+            'trajectory_states': place_states,
             'phase': 'clearing_drop',
         }
         self._build_phase = 'clearing_drop'
+
+    def _complete_mistake_drop(self) -> None:
+        """Gently place a wrong-color block in the least occupied region
+        of the pile, then rescan."""
+        ctx = self._pickup_context
+        cell = ctx['target_cell']
+        wrong_type = ctx['wrong_type']
+
+        self.logger.info(
+            f"Mistake place: setting {wrong_type.name} from cell {cell} "
+            f"down in pile"
+        )
+
+        # Clear the cell from placed_grid since we're removing it
+        row, col, layer = cell
+        self.structure.placed_grid[row, col, layer] = 0
+
+        # Choose the center of the pile as the reference xy for the drop
+        drop_xy = self._find_pile_drop_xy(PILE_CENTER[:2].copy())
+
+        place_states = self._plan_gentle_place_states(drop_xy)
+
+        request_id = self._send_ik_request(
+            place_states, IKRequestMsg.REQUEST_PRIMARY,
+        )
+        self._primary_ik_id = request_id
+        self._primary_ik_data = {
+            'trajectory_states': place_states,
+            'phase': 'mistake_drop',
+        }
+        self._build_phase = 'mistake_drop'
 
     def on_grip_check_response(
         self,
@@ -961,12 +1080,14 @@ class BuildPipeline:
 
         Updates placed_grid, stores target info, and triggers
         the next grasp from the pile (or misplaced block re-grasp).
+        If a wrong-color block is detected on the structure, initiates
+        a removal sequence: pick it up, drop it in the pile, and rescan.
 
         Arguments
         ---------
         result : ScanResult
             Contains placed_grid, target_cell, block_type,
-            unassigned, and in_hand_block.
+            unassigned, in_hand_block, and is_mistake.
         """
         # Write rebuilt state back to structure
         self.structure.placed_grid = result.placed_grid
@@ -979,6 +1100,15 @@ class BuildPipeline:
             # Build complete
             self.logger.info("Build complete — all cells filled")
             self._build_phase = None
+            return
+
+        # Wrong-color block on the structure — remove it first
+        if result.is_mistake:
+            self.logger.info(
+                f"Mistake detected: {result.block_type} at "
+                f"{result.target_cell} — initiating removal"
+            )
+            self._start_mistake_removal(result.target_cell, result.block_type)
             return
 
         # Store target for grasp planning
@@ -1004,6 +1134,113 @@ class BuildPipeline:
 
         # Trigger pick from pile (or re-grasp misplaced block)
         self.process_next_object()
+
+    # ── Mistake removal ───────────────────────────────────────────────
+
+    def _start_mistake_removal(
+        self,
+        cell: tuple[int, int, int],
+        wrong_type: ObjectType,
+    ) -> None:
+        """Pick up a wrong-color block from the structure and drop it.
+
+        Computes the world position of *cell*, plans a grasp trajectory
+        to that position, and sets the build phase to
+        ``'mistake_removal'``.  After the grasp completes, the block is
+        dropped in the pile area and a rescan is triggered.
+
+        Parameters
+        ----------
+        cell : tuple[int, int, int]
+            (row, col, layer) of the misplaced block.
+        wrong_type : ObjectType
+            The type of block currently occupying *cell*.
+        """
+        row, col, layer = cell
+        p_block = self.structure.get_world_position(row, col, layer)
+        p_pick = p_block + np.array([0, 0, BLOCK_SIZE / 4 + BLOCK_TOP_OFFSET])
+
+        # Choose a gripper roll that avoids colliding with neighboring
+        # placed blocks.  Start with the radial roll (pointing away from
+        # the arm base), then use the same mating-face logic as placement
+        # to rotate 90° if the fingers would hit an occupied neighbor.
+        mating_faces = self.structure.get_horizontal_mating_faces(
+            row, col, layer, use_placed_grid=True,
+        )
+        initial_roll = get_grip_check_roll(p_pick)
+        pickup_roll = self.structure.compute_placement_roll(
+            mating_faces, initial_roll,
+        )
+        pick_o = np.array([PICK_TILT, pickup_roll])
+
+        approach_height = self.structure.APPROACH_HEIGHT
+        pick_duration = self.structure.PICK_DURATION
+        gripper_delay = self.structure.GRIPPER_DELAY
+
+        grasp_states = [
+            # 1. Approach above block
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=p_pick + np.array([0, 0, approach_height]),
+                    o=pick_o,
+                    gripper_open=True,
+                ),
+                min_duration=pick_duration,
+            ),
+            # 2. Descend to block
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=p_pick,
+                    o=pick_o,
+                    gripper_open=True,
+                ),
+                min_duration=pick_duration / 2,
+            ),
+            # 3. Close gripper
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=p_pick,
+                    o=pick_o,
+                    gripper_open=False,
+                ),
+                min_duration=gripper_delay,
+                delay_before=gripper_delay,
+            ),
+            # 4. Lift
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=p_pick + np.array([0, 0, approach_height]),
+                    o=pick_o,
+                    gripper_open=False,
+                ),
+                min_duration=pick_duration / 2,
+            ),
+        ]
+
+        self._pickup_context = {
+            'target_cell': cell,
+            'pickup_roll': pickup_roll,
+            'p_pick': p_pick,
+            'mistake_removal': True,
+            'wrong_type': wrong_type,
+        }
+
+        # Transition out of 'scan' (or whatever prior phase) so the IK
+        # response is routed to the pipeline, not the scanner.
+        self._build_phase = 'mistake_removal'
+
+        request_id = self._send_ik_request(
+            grasp_states, IKRequestMsg.REQUEST_PRIMARY,
+        )
+        self._primary_ik_id = request_id
+        self._primary_ik_data = {
+            'trajectory_states': grasp_states,
+            'phase': 'grasp',
+        }
+        self.logger.info(
+            f"Sent mistake-removal grasp IK for {wrong_type.name} "
+            f"at cell {cell}"
+        )
 
     # ── IK response handling ──────────────────────────────────────────
 
@@ -1068,6 +1305,7 @@ class BuildPipeline:
             trajectory_states = data['trajectory_states']
             obj = data.get('obj')
             phase = data.get('phase')
+            self.logger.info(f"Processing IK solutions for phase: {phase}")
 
             apply_ik_solutions(trajectory_states, q_solutions)
 
@@ -1078,7 +1316,7 @@ class BuildPipeline:
                     TrajectoryCommandMsg.COMMAND_REPLACE,
                 )
                 self.executing_trajectory = True
-
+                
                 grace_duration = sum(
                     (s.min_duration or 0)
                     + s.delay_before + s.delay_after
@@ -1089,7 +1327,7 @@ class BuildPipeline:
                 )
                 self.compute_occlusion_footprint(trajectory_states)
 
-                self.logger.debug(
+                self.logger.info(
                     f"Grasp phase: published "
                     f"{len(trajectory_states)} states"
                 )
@@ -1132,6 +1370,14 @@ class BuildPipeline:
 
             elif phase == 'connection_drop':
                 self._build_phase = 'connection_drop'
+                self._publish_trajectory(
+                    trajectory_states,
+                    TrajectoryCommandMsg.COMMAND_REPLACE,
+                )
+                self.executing_trajectory = True
+
+            elif phase == 'mistake_drop':
+                self._build_phase = 'mistake_drop'
                 self._publish_trajectory(
                     trajectory_states,
                     TrajectoryCommandMsg.COMMAND_REPLACE,

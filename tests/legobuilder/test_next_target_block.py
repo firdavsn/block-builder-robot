@@ -24,7 +24,7 @@ def _grid(*layers):
 # 1. Empty delta — all placed
 def test_empty_delta():
     grid = _grid([[Y, B], [G, R]])
-    idx, btype = next_target_block(grid, grid.copy())
+    idx, btype, is_mistake = next_target_block(grid, grid.copy())
     assert idx is None
     assert btype is None
 
@@ -33,7 +33,7 @@ def test_empty_delta():
 def test_single_cell():
     block = _grid([[Y]])
     placed = _grid([[0]])
-    idx, btype = next_target_block(block, placed)
+    idx, btype, is_mistake = next_target_block(block, placed)
     assert idx == (0, 0, 0)
     assert btype is ObjectType.YELLOW_BLOCK
 
@@ -42,7 +42,7 @@ def test_single_cell():
 def test_bottom_layer_first():
     block = _grid([[Y]], [[B]])
     placed = _grid([[0]], [[0]])
-    idx, btype = next_target_block(block, placed)
+    idx, btype, is_mistake = next_target_block(block, placed)
     assert idx[2] == 0  # layer 0
     assert btype is ObjectType.YELLOW_BLOCK
 
@@ -51,7 +51,7 @@ def test_bottom_layer_first():
 def test_center_outward():
     block = _grid([[Y, Y, Y]])
     placed = _grid([[0, 0, 0]])
-    idx, btype = next_target_block(block, placed)
+    idx, btype, is_mistake = next_target_block(block, placed)
     # Center col = 1.0 → (0,1,0) is closest
     assert idx == (0, 1, 0)
     assert btype is ObjectType.YELLOW_BLOCK
@@ -61,7 +61,7 @@ def test_center_outward():
 def test_in_hand_match():
     block = _grid([[Y, B]])
     placed = _grid([[0, 0]])
-    idx, btype = next_target_block(block, placed, unassigned_types=[ObjectType.BLUE_BLOCK])
+    idx, btype, is_mistake = next_target_block(block, placed, unassigned_types=[ObjectType.BLUE_BLOCK])
     assert idx == (0, 1, 0)
     assert btype is ObjectType.BLUE_BLOCK
 
@@ -70,7 +70,7 @@ def test_in_hand_match():
 def test_in_hand_match_closest_to_center():
     block = _grid([[B, Y, B]])
     placed = _grid([[0, 0, 0]])
-    idx, btype = next_target_block(block, placed, unassigned_types=[ObjectType.BLUE_BLOCK])
+    idx, btype, is_mistake = next_target_block(block, placed, unassigned_types=[ObjectType.BLUE_BLOCK])
     assert btype is ObjectType.BLUE_BLOCK
     assert block[idx] == B
 
@@ -79,7 +79,7 @@ def test_in_hand_match_closest_to_center():
 def test_in_hand_mismatch():
     block = _grid([[Y, Y]])
     placed = _grid([[0, 0]])
-    idx, btype = next_target_block(block, placed, unassigned_types=[ObjectType.BLUE_BLOCK])
+    idx, btype, is_mistake = next_target_block(block, placed, unassigned_types=[ObjectType.BLUE_BLOCK])
     assert btype is ObjectType.YELLOW_BLOCK
     assert idx is not None
 
@@ -88,7 +88,7 @@ def test_in_hand_mismatch():
 def test_in_hand_none():
     block = _grid([[Y, B]])
     placed = _grid([[0, 0]])
-    idx, btype = next_target_block(block, placed, None)
+    idx, btype, is_mistake = next_target_block(block, placed, None)
     assert idx is not None
     assert btype is not None
 
@@ -97,7 +97,7 @@ def test_in_hand_none():
 def test_layer_fully_placed():
     block = _grid([[Y]], [[B]])
     placed = _grid([[Y]], [[0]])
-    idx, btype = next_target_block(block, placed)
+    idx, btype, is_mistake = next_target_block(block, placed)
     assert idx == (0, 0, 1)
     assert btype is ObjectType.BLUE_BLOCK
 
@@ -111,7 +111,7 @@ def test_asymmetric_grid():
     ])
     block = _grid(layer)
     placed = np.zeros_like(block)
-    idx, btype = next_target_block(block, placed)
+    idx, btype, is_mistake = next_target_block(block, placed)
     # Center at (1.0, 2.0) → (1,2,0)
     assert idx == (1, 2, 0)
     assert btype is ObjectType.YELLOW_BLOCK
@@ -126,7 +126,7 @@ def test_corner_design():
     ])
     block = _grid(layer)
     placed = np.zeros_like(block)
-    idx, btype = next_target_block(block, placed)
+    idx, btype, is_mistake = next_target_block(block, placed)
     assert idx == (0, 0, 0)
     assert btype is ObjectType.YELLOW_BLOCK
 
@@ -135,7 +135,7 @@ def test_corner_design():
 def test_all_same_color_in_hand_matches():
     block = _grid([[Y, Y, Y]])
     placed = _grid([[0, 0, 0]])
-    idx, btype = next_target_block(block, placed, unassigned_types=[ObjectType.YELLOW_BLOCK])
+    idx, btype, is_mistake = next_target_block(block, placed, unassigned_types=[ObjectType.YELLOW_BLOCK])
     assert btype is ObjectType.YELLOW_BLOCK
     assert idx == (0, 1, 0)
 
@@ -144,7 +144,7 @@ def test_all_same_color_in_hand_matches():
 def test_multiple_colors_in_hand_filters():
     block = _grid([[R, Y, G, B, R]])
     placed = _grid([[0, 0, 0, 0, 0]])
-    idx, btype = next_target_block(block, placed, unassigned_types=[ObjectType.RED_BLOCK])
+    idx, btype, is_mistake = next_target_block(block, placed, unassigned_types=[ObjectType.RED_BLOCK])
     assert btype is ObjectType.RED_BLOCK
     assert block[idx] == R
     assert idx[0] == 0 and idx[2] == 0
@@ -159,7 +159,7 @@ def test_multiple_colors_in_hand_filters():
 def test_available_blocks_filters_out():
     block = _grid([[Y]])
     placed = _grid([[0]])
-    idx, btype = next_target_block(block, placed, available_blocks=[ObjectType.BLUE_BLOCK])
+    idx, btype, is_mistake = next_target_block(block, placed, available_blocks=[ObjectType.BLUE_BLOCK])
     assert idx is None
     assert btype is None
 
@@ -168,7 +168,7 @@ def test_available_blocks_filters_out():
 def test_available_blocks_allows():
     block = _grid([[Y]])
     placed = _grid([[0]])
-    idx, btype = next_target_block(block, placed, available_blocks=[ObjectType.YELLOW_BLOCK])
+    idx, btype, is_mistake = next_target_block(block, placed, available_blocks=[ObjectType.YELLOW_BLOCK])
     assert idx == (0, 0, 0)
     assert btype is ObjectType.YELLOW_BLOCK
 
@@ -179,7 +179,7 @@ def test_available_blocks_skips_to_available():
     placed = _grid([[0, 0, 0]])
     # Center col=1.0. Y cells at col 0,2 (dist 1). B at col 1 (dist 0).
     # Only BLUE available → returns center B cell.
-    idx, btype = next_target_block(block, placed, available_blocks=[ObjectType.BLUE_BLOCK])
+    idx, btype, is_mistake = next_target_block(block, placed, available_blocks=[ObjectType.BLUE_BLOCK])
     assert idx == (0, 1, 0)
     assert btype is ObjectType.BLUE_BLOCK
 
@@ -188,7 +188,7 @@ def test_available_blocks_skips_to_available():
 def test_available_blocks_none():
     block = _grid([[Y]])
     placed = _grid([[0]])
-    idx, btype = next_target_block(block, placed, available_blocks=None)
+    idx, btype, is_mistake = next_target_block(block, placed, available_blocks=None)
     assert idx == (0, 0, 0)
     assert btype is ObjectType.YELLOW_BLOCK
 
@@ -201,7 +201,7 @@ def test_available_blocks_none():
 def test_support_unsupported_skipped():
     block = _grid([[Y]], [[B]])
     placed = _grid([[0]], [[0]])
-    idx, btype = next_target_block(block, placed)
+    idx, btype, is_mistake = next_target_block(block, placed)
     # Layer 1 not placeable (layer 0 empty), so returns layer 0.
     assert idx == (0, 0, 0)
     assert idx[2] == 0
@@ -211,7 +211,7 @@ def test_support_unsupported_skipped():
 def test_support_layer1_supported():
     block = _grid([[Y]], [[B]])
     placed = _grid([[Y]], [[0]])
-    idx, btype = next_target_block(block, placed)
+    idx, btype, is_mistake = next_target_block(block, placed)
     assert idx == (0, 0, 1)
     assert btype is ObjectType.BLUE_BLOCK
 
@@ -223,7 +223,7 @@ def test_support_allows_higher_layer():
     # available_blocks=[BLUE] → can't place Y on layer 0, but can place B on layer 1.
     block = _grid([[Y, Y]], [[B, 0]])
     placed = _grid([[Y, 0]], [[0, 0]])
-    idx, btype = next_target_block(
+    idx, btype, is_mistake = next_target_block(
         block, placed, available_blocks=[ObjectType.BLUE_BLOCK]
     )
     # Layer 0 has (0,1) needing Y but BLUE not available there.
@@ -241,7 +241,7 @@ def test_support_allows_higher_layer():
 def test_in_hand_prioritized_over_available():
     block = _grid([[Y, B]])
     placed = _grid([[0, 0]])
-    idx, btype = next_target_block(
+    idx, btype, is_mistake = next_target_block(
         block, placed,
         unassigned_types=[ObjectType.BLUE_BLOCK],
         available_blocks=[ObjectType.YELLOW_BLOCK],
@@ -254,7 +254,7 @@ def test_in_hand_prioritized_over_available():
 def test_in_hand_mismatch_falls_to_available():
     block = _grid([[Y, B]])
     placed = _grid([[0, 0]])
-    idx, btype = next_target_block(
+    idx, btype, is_mistake = next_target_block(
         block, placed,
         unassigned_types=[ObjectType.RED_BLOCK],
         available_blocks=[ObjectType.YELLOW_BLOCK],
@@ -268,7 +268,7 @@ def test_in_hand_mismatch_falls_to_available():
 def test_no_layer0_block_is_placeable():
     block = _grid([[0]], [[B]])
     placed = _grid([[0]], [[0]])
-    idx, btype = next_target_block(block, placed)
+    idx, btype, is_mistake = next_target_block(block, placed)
     assert idx == (0, 0, 1)
     assert btype is ObjectType.BLUE_BLOCK
 
@@ -281,7 +281,7 @@ def test_no_layer0_block_is_placeable():
 def test_multiple_unassigned_types():
     block = _grid([[R, Y, B]])
     placed = _grid([[0, 0, 0]])
-    idx, btype = next_target_block(
+    idx, btype, is_mistake = next_target_block(
         block, placed,
         unassigned_types=[ObjectType.RED_BLOCK, ObjectType.BLUE_BLOCK],
     )
@@ -297,7 +297,7 @@ def test_support_aware_tiebreak():
     # Center = (0, 0.5). Cells (0,0,0) and (0,1,0) equidistant (0.5 each).
     # (0,0) has B above in block_grid layer1 → support_count=1.
     # (0,1) has 0 above → support_count=0.
-    idx, btype = next_target_block(block, placed)
+    idx, btype, is_mistake = next_target_block(block, placed)
     assert idx == (0, 0, 0)
 
 
@@ -307,7 +307,7 @@ def test_layer_complete_before_upper_unassigned():
     placed = _grid([[Y, 0]], [[0, 0]])
     # Layer 0 has unfilled cell (0,1). unassigned_types=[RED] matches layer 1
     # cell, but layer 0 is target_layer. Must return (0,1,0) = BLUE.
-    idx, btype = next_target_block(
+    idx, btype, is_mistake = next_target_block(
         block, placed,
         unassigned_types=[ObjectType.RED_BLOCK],
     )
@@ -328,7 +328,7 @@ def test_structure_starting_at_layer1():
     grid[1, 0, 1] = G
     grid[1, 2, 1] = G
     placed = np.zeros_like(grid)
-    idx, btype = next_target_block(grid, placed)
+    idx, btype, is_mistake = next_target_block(grid, placed)
     assert idx is not None
     assert idx[2] == 1  # must return layer 1, not None
 
@@ -344,7 +344,7 @@ def test_flower_layer1_before_layer2():
     grid[2, 2, 2] = G
     placed = np.zeros_like(grid)
     placed[2, 2, 1] = G  # center of layer 1 placed
-    idx, btype = next_target_block(grid, placed)
+    idx, btype, is_mistake = next_target_block(grid, placed)
     # Must return a layer 1 cell (4 remaining), not layer 2
     assert idx[2] == 1
 
@@ -354,7 +354,7 @@ def test_multi_layer_air_gap():
     grid = np.zeros((3, 3, 4), dtype=int)
     grid[1, 1, 2] = Y
     placed = np.zeros_like(grid)
-    idx, btype = next_target_block(grid, placed)
+    idx, btype, is_mistake = next_target_block(grid, placed)
     assert idx == (1, 1, 2)
     assert btype is ObjectType.YELLOW_BLOCK
 
@@ -369,6 +369,121 @@ def test_per_layer_center():
     grid[0, 4, 0] = Y
     grid[0, 0, 1] = B
     placed = np.zeros_like(grid)
-    idx, btype = next_target_block(grid, placed)
+    idx, btype, is_mistake = next_target_block(grid, placed)
     # Per-layer center for layer 0 = (0, 2.0) → closest is (0,2,0)
     assert idx == (0, 2, 0)
+
+
+# ---------------------------------------------------------------------------
+# Wrong-color (mistake) detection tests
+# ---------------------------------------------------------------------------
+
+# 31. Wrong color placed — returns mistake cell with wrong block's type
+def test_wrong_color_detected_as_mistake():
+    """A BLUE block placed where YELLOW belongs → returns that cell with BLUE (to remove)."""
+    block = _grid([[Y, B]])
+    placed = _grid([[B, 0]])  # BLUE placed at (0,0) but YELLOW expected
+    idx, btype, is_mistake = next_target_block(block, placed)
+    assert idx == (0, 0, 0)
+    assert is_mistake is True
+    # btype is the wrong block currently there (what to pick up)
+    assert btype is ObjectType.BLUE_BLOCK
+
+
+# 32. Wrong color on one cell, correct on another — mistake takes priority
+def test_wrong_color_prioritized_over_unfilled():
+    """Mistake cell returned even when other cells are simply unfilled."""
+    block = _grid([[Y, B, G]])
+    placed = _grid([[R, B, 0]])  # (0,0) has RED but needs YELLOW; (0,2) unfilled
+    idx, btype, is_mistake = next_target_block(block, placed)
+    # Mistake at (0,0): RED placed, YELLOW expected
+    assert idx == (0, 0, 0)
+    assert is_mistake is True
+    assert btype is ObjectType.RED_BLOCK
+
+
+# 33. Two colors swapped — first mistake found is returned
+def test_swapped_colors_detected():
+    """YELLOW and BLUE swapped: both cells are mistakes."""
+    block = _grid([[Y, B]])
+    placed = _grid([[B, Y]])  # swapped
+    idx, btype, is_mistake = next_target_block(block, placed)
+    # Both (0,0) and (0,1) are mistakes. Either is valid.
+    assert idx in ((0, 0, 0), (0, 1, 0))
+    assert is_mistake is True
+    # btype is whatever is currently at that cell (the wrong block)
+    assert btype is ObjectType(placed[idx])
+
+
+# 34. Wrong color placed in empty target cell — block where nothing belongs
+def test_wrong_color_in_empty_target_cell():
+    """A block placed where the target grid is empty (0) → mistake."""
+    block = _grid([[Y, 0]])
+    placed = _grid([[Y, B]])  # BLUE placed at (0,1) but target is empty
+    idx, btype, is_mistake = next_target_block(block, placed)
+    assert idx == (0, 1, 0)
+    assert is_mistake is True
+    # btype is the wrong block there (BLUE)
+    assert btype is ObjectType.BLUE_BLOCK
+
+
+# 35. Correct colors placed — no mistake, returns next unfilled
+def test_correct_colors_no_mistake():
+    """All placed blocks match → normal unfilled-cell logic."""
+    block = _grid([[Y, B, G]])
+    placed = _grid([[Y, 0, 0]])
+    idx, btype, is_mistake = next_target_block(block, placed)
+    # No mistakes. Center col = 1.0. B at col 1 (dist 0), G at col 2 (dist 1).
+    assert idx == (0, 1, 0)
+    assert btype is ObjectType.BLUE_BLOCK
+    assert is_mistake is False
+
+
+# 36. Wrong color on upper layer — mistake detected even above layer 0
+def test_wrong_color_on_upper_layer():
+    """Mistake on layer 1: RED placed where BLUE expected."""
+    block = _grid([[Y]], [[B]])
+    placed = _grid([[Y]], [[R]])  # layer 1 has RED instead of BLUE
+    idx, btype, is_mistake = next_target_block(block, placed)
+    assert idx == (0, 0, 1)
+    assert is_mistake is True
+    assert btype is ObjectType.RED_BLOCK
+
+
+# 37. Wrong color with unassigned_types — mistake still takes priority
+def test_wrong_color_overrides_unassigned():
+    """Mistakes are checked before unassigned/available logic."""
+    block = _grid([[Y, B]])
+    placed = _grid([[G, 0]])  # GREEN at (0,0) but YELLOW expected
+    idx, btype, is_mistake = next_target_block(
+        block, placed, unassigned_types=[ObjectType.BLUE_BLOCK]
+    )
+    # Mistake at (0,0) takes priority over the unassigned BLUE block
+    assert idx == (0, 0, 0)
+    assert is_mistake is True
+    assert btype is ObjectType.GREEN_BLOCK
+
+
+# 38. All correct, multiple colors — returns proper center-outward target
+def test_multicolor_all_correct_center_outward():
+    """No mistakes across multiple colors → normal ordering."""
+    block = _grid([[R, Y, B, Y, G]])
+    placed = _grid([[0, 0, 0, 0, 0]])
+    idx, btype, is_mistake = next_target_block(block, placed)
+    # Center col = 2.0. B at col 2 (dist 0) is closest.
+    assert idx == (0, 2, 0)
+    assert btype is ObjectType.BLUE_BLOCK
+    assert is_mistake is False
+
+
+# 39. Same color placed in multiple wrong spots
+def test_multiple_wrong_placements_same_color():
+    """Two RED blocks placed where YELLOW and BLUE belong."""
+    block = _grid([[Y, B, G]])
+    placed = _grid([[R, R, 0]])  # RED at (0,0) and (0,1) — both wrong
+    idx, btype, is_mistake = next_target_block(block, placed)
+    # RED doesn't belong at (0,0) or (0,1). Mistake detected.
+    assert idx in ((0, 0, 0), (0, 1, 0))
+    assert is_mistake is True
+    # btype is RED (the wrong block currently placed there)
+    assert btype is ObjectType.RED_BLOCK

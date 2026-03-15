@@ -406,6 +406,7 @@ PUBLISH_DETECTOR_POINTCLOUDS = True
 LOW_COMPUTE_MODE = False
 
 PILE_X_MIN = 0.76  # blocks with center x > this are in the pickup pile
+PILE_CENTER = np.array([1.03, 0.46, 0.0])  # reference point for pile drop and connection detection
 MAX_PENDING_OBJECTS = 1
 QUEUE_MOVEMENT_THRESHOLD = 0.06  # meters — matches DBSCAN eps
 GRIP_FAILURE_RECOVERY = True

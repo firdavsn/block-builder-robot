@@ -936,7 +936,7 @@ class BlockStructure:
         ])
 
         context = {
-            'pickup_roll': obj.angle if obj.angle is not None else 0.0,
+            'pickup_roll': pickup_roll if obj.angle is not None else 0.0,
             'target_cell': (row, col, layer),
             'p_pick': p_pick,
             'clearing': clearing_obj is not None,

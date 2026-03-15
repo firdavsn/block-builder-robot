@@ -1,10 +1,127 @@
-"""Smart block placement ordering: center-outward, bottom-up."""
+"""Smart block placement ordering: center-outward, bottom-up, color-aware."""
 
 from __future__ import annotations
 
 import numpy as np
 
-from legobuilder.schemas import ObjectType
+from legobuilder.schemas import Color, ObjectType
+
+
+def _layer_center(block_grid: np.ndarray, layer: int):
+    """Return (center_row, center_col) for occupied cells on *layer*."""
+    layer_occupied = np.argwhere(block_grid[:, :, layer] != 0)
+    if layer_occupied.size > 0:
+        return layer_occupied[:, 0].mean(), layer_occupied[:, 1].mean()
+    occupied = np.argwhere(block_grid != 0)
+    return occupied[:, 0].mean(), occupied[:, 1].mean()
+
+
+def _is_placeable(block_grid, placed_grid, r, c, layer):
+    """True if all required support blocks below (r, c, layer) are placed."""
+    if layer == 0:
+        return True
+    for l in range(layer):
+        if block_grid[r, c, l] != 0 and placed_grid[r, c, l] == 0:
+            return False
+    return True
+
+
+def _sort_cells_center_outward(cells, block_grid, target_layer):
+    """Sort *cells* by distance-from-center then support score (descending)."""
+    center_row, center_col = _layer_center(block_grid, target_layer)
+    dists = np.sqrt(
+        (cells[:, 0] - center_row) ** 2
+        + (cells[:, 1] - center_col) ** 2
+    )
+    num_layers = block_grid.shape[2]
+    support_scores = np.array([
+        sum(
+            block_grid[cell[0], cell[1], l] != 0
+            for l in range(target_layer + 1, num_layers)
+        )
+        for cell in cells
+    ])
+    order = np.lexsort((-support_scores, dists))
+    return cells[order]
+
+
+def _next_target_for_color(
+    color_value: int,
+    block_grid: np.ndarray,
+    placed_grid: np.ndarray,
+    unassigned_types: list[ObjectType] | None = None,
+    available_blocks: list[ObjectType] | None = None,
+) -> tuple[
+    tuple[int, int, int] | None,
+    ObjectType | None,
+    tuple[int, int, int] | None,
+]:
+    """Find the next target cell for a single color, checking for mistakes.
+
+    Parameters
+    ----------
+    color_value : int
+        The Color.value (or ObjectType.value) to process.
+    block_grid, placed_grid : np.ndarray
+        Target and current-placement grids.
+    unassigned_types, available_blocks :
+        Same semantics as in `next_target_block`.
+
+    Returns
+    -------
+    (target_cell, block_type, mistake_cell)
+        *mistake_cell* is the first cell where this color is placed but does
+        not belong (``None`` if no mistakes).  When a mistake exists,
+        *target_cell* and *block_type* are ``None`` — the mistake must be
+        resolved first.  Otherwise *target_cell* / *block_type* give the
+        next cell needing this color (both ``None`` when the color is done).
+    """
+    obj_type = ObjectType(color_value)
+
+    # --- Mistake check: this color is placed where it should not be --------
+    placed_here = np.argwhere(placed_grid == color_value)
+    for cell in placed_here:
+        r, c, l = int(cell[0]), int(cell[1]), int(cell[2])
+        if block_grid[r, c, l] != color_value:
+            return None, None, (r, c, l)
+
+    # --- Unfilled cells that need this color --------------------------------
+    needs_color = np.argwhere(
+        (block_grid == color_value) & (placed_grid != color_value)
+    )
+    if needs_color.size == 0:
+        return None, None, None  # color complete
+
+    # Filter to placeable cells.
+    placeable_mask = np.array([
+        _is_placeable(block_grid, placed_grid, c[0], c[1], c[2])
+        for c in needs_color
+    ])
+    placeable = needs_color[placeable_mask]
+    if placeable.size == 0:
+        return None, None, None  # remaining cells blocked by unsupported layers
+
+    # Lowest placeable layer, then center-outward ordering.
+    target_layer = int(placeable[:, 2].min())
+    layer_cells = placeable[placeable[:, 2] == target_layer]
+    layer_cells = _sort_cells_center_outward(layer_cells, block_grid, target_layer)
+
+    def _cell_tuple(cell):
+        return (int(cell[0]), int(cell[1]), int(cell[2]))
+
+    # Priority 1: unassigned blocks matching this color.
+    if unassigned_types is not None:
+        if obj_type in unassigned_types:
+            return _cell_tuple(layer_cells[0]), obj_type, None
+
+    # Priority 2: available blocks filter.
+    if available_blocks is not None:
+        if obj_type in available_blocks:
+            return _cell_tuple(layer_cells[0]), obj_type, None
+        return None, None, None  # this color not available
+
+    # No filters — return closest to center.
+    return _cell_tuple(layer_cells[0]), obj_type, None
 
 
 def next_target_block(
@@ -12,8 +129,12 @@ def next_target_block(
     placed_grid: np.ndarray,
     unassigned_types: list[ObjectType] | None = None,
     available_blocks: list[ObjectType] | None = None,
-) -> tuple[tuple[int, int, int] | None, ObjectType | None]:
-    """Return (grid_index, block_type) for the next block to place.
+) -> tuple[tuple[int, int, int] | None, ObjectType | None, bool]:
+    """Return (grid_index, block_type, is_mistake) for the next block action.
+
+    Iterates over each color independently: first checks that every placed
+    block of that color is in a correct position, then selects the next
+    cell to fill using a center-outward, bottom-up strategy.
 
     Parameters
     ----------
@@ -23,96 +144,97 @@ def next_target_block(
         Current placement grid, same shape as *block_grid*.
     unassigned_types : list[ObjectType] or None
         Block types of unassigned (misplaced) blocks on/near the structure.
-        Prioritized over *available_blocks* — if any type matches a target
-        layer cell, that cell is returned first.
+        Prioritized over *available_blocks*.
     available_blocks : list[ObjectType] or None
         Block types available in the pile. ``None`` means all types available.
 
     Returns
     -------
-    tuple[tuple[int, int, int] | None, ObjectType | None]
-        ``((row, col, layer), ObjectType)`` or ``(None, None)`` when done or
-        no placeable cell matches available blocks.
+    tuple[tuple[int, int, int] | None, ObjectType | None, bool]
+        ``((row, col, layer), ObjectType, is_mistake)``.
+        When *is_mistake* is ``True``, the cell contains a wrong-color block
+        that must be removed before building can continue.  *ObjectType* is
+        the type of the block currently occupying the cell (what needs to be
+        picked up).
+        When *is_mistake* is ``False``, this is a normal placement target.
+        Returns ``(None, None, False)`` when done or no placeable cell
+        matches available blocks.
     """
-    delta = block_grid - placed_grid  # non-zero where still need filling
+    # Gather per-color ObjectType values present in the target grid.
+    unique_values = set(np.unique(block_grid)) | set(np.unique(placed_grid))
+    unique_values.discard(0)
+    color_values = sorted(unique_values)
 
-    unfilled = np.argwhere(delta != 0)
-    if unfilled.size == 0:
-        return None, None
+    # --- Pass 1: detect mistakes across all colors --------------------------
+    for cv in color_values:
+        _, _, mistake = _next_target_for_color(
+            cv, block_grid, placed_grid, unassigned_types, available_blocks,
+        )
+        if mistake is not None:
+            # Return the mistake cell — block_type is what is *currently*
+            # placed there (the wrong block that needs to be removed).
+            wrong_val = placed_grid[mistake]
+            wrong_type = ObjectType(wrong_val) if wrong_val != 0 else None
+            return mistake, wrong_type, True
 
-    # Filter to placeable cells: a cell is placeable if all required
-    # support blocks below it (non-zero in block_grid) are already placed.
-    # Cells above empty layers (e.g. structures starting at layer 1) are
-    # considered self-supporting (they sit on the build plate).
-    def _is_placeable(r, c, layer):
-        if layer == 0:
-            return True
-        for l in range(layer):
-            if block_grid[r, c, l] != 0 and placed_grid[r, c, l] == 0:
-                return False
-        return True
+    # --- Determine global target layer (lowest unfilled, placeable) ---------
+    # This enforces strict bottom-up ordering across all colors: we never
+    # place on a higher layer while a lower layer still has unfilled cells.
+    all_unfilled = np.argwhere(
+        (block_grid != 0) & (block_grid != placed_grid)
+    )
+    if all_unfilled.size == 0:
+        return None, None, False
 
     placeable_mask = np.array([
-        _is_placeable(cell[0], cell[1], cell[2])
-        for cell in unfilled
+        _is_placeable(block_grid, placed_grid, c[0], c[1], c[2])
+        for c in all_unfilled
     ])
-    placeable = unfilled[placeable_mask]
-    if placeable.size == 0:
-        return None, None
+    all_placeable = all_unfilled[placeable_mask]
+    if all_placeable.size == 0:
+        return None, None, False
 
-    # Lowest placeable layer.
-    target_layer = int(placeable[:, 2].min())
+    global_target_layer = int(all_placeable[:, 2].min())
 
-    # Center of the target layer (not global center).
-    layer_occupied = np.argwhere(block_grid[:, :, target_layer] != 0)
-    if layer_occupied.size > 0:
-        center_row = layer_occupied[:, 0].mean()
-        center_col = layer_occupied[:, 1].mean()
-    else:
-        occupied = np.argwhere(block_grid != 0)
-        center_row = occupied[:, 0].mean()
-        center_col = occupied[:, 1].mean()
-
-    # Placeable cells on the target layer, sorted by distance from center.
-    layer_mask = placeable[:, 2] == target_layer
-    layer_cells = placeable[layer_mask]
-
-    dists = np.sqrt(
-        (layer_cells[:, 0] - center_row) ** 2
-        + (layer_cells[:, 1] - center_col) ** 2
-    )
-
-    # Support-aware tiebreaking: cells supporting more upper-layer blocks
-    # are placed first among equidistant candidates.
-    num_layers = block_grid.shape[2]
-    support_scores = np.array([
-        sum(
-            block_grid[cell[0], cell[1], l] != 0
-            for l in range(target_layer + 1, num_layers)
+    # --- Pass 2: collect candidate targets per color on target layer -------
+    candidates = []
+    for cv in color_values:
+        cell, obj_type, _ = _next_target_for_color(
+            cv, block_grid, placed_grid, unassigned_types, available_blocks,
         )
-        for cell in layer_cells
-    ])
-    order = np.lexsort((-support_scores, dists))
-    layer_cells = layer_cells[order]
+        if cell is not None and cell[2] == global_target_layer:
+            candidates.append((cell, obj_type))
 
-    def _make_result(cell):
-        idx = (int(cell[0]), int(cell[1]), int(cell[2]))
-        return idx, ObjectType(block_grid[idx])
+    if not candidates:
+        return None, None, False
 
-    # Priority 1: unassigned blocks (misplaced blocks on/near structure).
+    # Sort candidates: closest to layer center → highest support score.
+    num_layers = block_grid.shape[2]
+
+    def _sort_key(item):
+        cell, _ = item
+        r, c, layer = cell
+        center_row, center_col = _layer_center(block_grid, layer)
+        dist = np.sqrt((r - center_row) ** 2 + (c - center_col) ** 2)
+        support = sum(
+            block_grid[r, c, l] != 0
+            for l in range(layer + 1, num_layers)
+        )
+        return (dist, -support)
+
+    # Priority 1: unassigned types — pick the best candidate that matches.
     if unassigned_types is not None:
-        unassigned_values = {b.value for b in unassigned_types}
-        for cell in layer_cells:
-            if block_grid[cell[0], cell[1], cell[2]] in unassigned_values:
-                return _make_result(cell)
+        unassigned_set = set(unassigned_types)
+        unassigned_candidates = [
+            (cell, ot) for cell, ot in candidates if ot in unassigned_set
+        ]
+        if unassigned_candidates:
+            unassigned_candidates.sort(key=_sort_key)
+            cell, ot = unassigned_candidates[0]
+            return cell, ot, False
+        # Fall through: no unassigned match, use any candidate.
 
-    # Priority 2: available blocks filter.
-    if available_blocks is not None:
-        available_values = {b.value for b in available_blocks}
-        for cell in layer_cells:
-            if block_grid[cell[0], cell[1], cell[2]] in available_values:
-                return _make_result(cell)
-        return None, None
-
-    # No filters — return closest to center.
-    return _make_result(layer_cells[0])
+    # Sort all candidates and return the best.
+    candidates.sort(key=_sort_key)
+    cell, ot = candidates[0]
+    return cell, ot, False
