@@ -49,6 +49,7 @@ class RecoveryHandler:
         structure: Optional[BlockStructure],
         logger,
         max_retries: int = DIAGONAL_GRIP_MAX_RETRIES,
+        post_event_fn=None,
     ):
         """Initialize the recovery handler with injected callbacks.
 
@@ -63,11 +64,14 @@ class RecoveryHandler:
             Logger instance for info/warning messages.
         max_retries : int
             Maximum number of re-grip attempts before aborting.
+        post_event_fn : callable or None
+            Dashboard event callback.
         """
         self._send_ik_request = send_ik_request_fn
         self.structure = structure
         self.logger = logger
         self.max_retries = max_retries
+        self._post_event = post_event_fn or (lambda e: None)
 
         self._retry_count: int = 0
         self._original_p_pick: Optional[np.ndarray] = None
@@ -122,6 +126,16 @@ class RecoveryHandler:
             self._retry_count += 1
             new_roll = wrap_roll(ctx['pickup_roll'] + pi / 4)
             ctx['pickup_roll'] = new_roll
+            self._post_event({
+                'type': 'error',
+                'source': 'recovery',
+                'data': {
+                    'message': f'Bad grip: {reason}',
+                    'retry': self._retry_count,
+                    'max_retries': self.max_retries,
+                },
+                'timestamp': 0,
+            })
             self.logger.info(
                 f"Bad grip detected ({reason}), "
                 f"re-gripping attempt "
@@ -177,6 +191,17 @@ class RecoveryHandler:
         """
         if self._retry_count < self.max_retries:
             self._retry_count += 1
+
+            self._post_event({
+                'type': 'error',
+                'source': 'recovery',
+                'data': {
+                    'message': f'Low grip: {reason}',
+                    'retry': self._retry_count,
+                    'max_retries': self.max_retries,
+                },
+                'timestamp': 0,
+            })
 
             # Fresh offset from the original pick position each retry,
             # not stacking incremental nudges on the mutated position.

@@ -111,6 +111,7 @@ DIAGONAL_GRIP_MAX_RETRIES = 2
 VISUAL_GRIP_CHECK = True
 DEPTH_ANYTHING_MODEL_ID = 'depth-anything/Depth-Anything-V2-Base-hf'
 DEPTH_SERVER_URL = 'http://localhost:8000'
+DASHBOARD_SERVER_URL = 'http://localhost:8001'
 
 # Image crop: remove left portion (background) before depth estimation
 GRIP_IMAGE_CROP_X = 0.65  # fraction of image width to remove from the left

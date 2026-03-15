@@ -94,6 +94,7 @@ class BuildPipeline:
         recovery_handler=None,
         precompute_manager=None,
         scanner=None,
+        post_event_fn=None,
     ):
         """Initialize the build pipeline with injected callbacks.
 
@@ -138,6 +139,7 @@ class BuildPipeline:
         self._recovery = recovery_handler
         self._precompute_manager = precompute_manager
         self._scanner = scanner
+        self._post_event = post_event_fn or (lambda e: None)
 
         self.executing_trajectory: bool = False
         self.occlusion_footprint: list[tuple[float, float, float]] = []
@@ -173,6 +175,27 @@ class BuildPipeline:
         self._idle_chomp_active: bool = False
         self._idle_scan_timer = None
         self._idle_scan_active: bool = False
+
+    # ── Dashboard events ─────────────────────────────────────────────
+
+    def _emit(self, event_type: str, data: dict) -> None:
+        """Post an event to the dashboard server."""
+        self._post_event({
+            'type': event_type,
+            'source': 'pipeline',
+            'data': data,
+            'timestamp': self._get_t(),
+        })
+
+    def _emit_phase(self, phase: str, **extra) -> None:
+        """Emit a state_change event for the current build phase."""
+        data = {'phase': phase}
+        if self._next_target_cell is not None:
+            data['target_cell'] = str(self._next_target_cell)
+        if self._next_block_type is not None:
+            data['block_type'] = self._next_block_type.name
+        data.update(extra)
+        self._emit('state_change', data)
 
     # ── Idle chomp animation ──────────────────────────────────────────
 
@@ -317,6 +340,7 @@ class BuildPipeline:
         if self._scanner.is_active:
             return
         self._build_phase = 'scan'
+        self._emit_phase('scan', detail='idle_scan')
         self._scanner.start_scan(
             on_result=self._on_idle_scan_result,
             skip_orbit=True,
@@ -330,7 +354,11 @@ class BuildPipeline:
         trigger grasping.
         """
         self.structure.placed_grid = result.placed_grid
+        self._emit('structure_update', {
+            'placed_grid': self.structure.placed_grid.tolist(),
+        })
         self._build_phase = None
+        self._emit_phase('idle')
 
         if result.target_cell is None:
             self.logger.info("Idle scan: build complete — all cells filled")
@@ -421,6 +449,7 @@ class BuildPipeline:
                     "First pile detection — triggering initial structure scan"
                 )
                 self._build_phase = 'scan'
+                self._emit_phase('scan', detail='initial_scan')
                 self._scanner.start_scan(
                     on_result=self._on_scan_result,
                     skip_orbit=True,
@@ -477,6 +506,7 @@ class BuildPipeline:
                 self._recovery.reset(context['p_pick'])
 
             self._build_phase = 'grasp'
+            self._emit_phase('grasp', detail='precomputed')
             self._publish_trajectory(
                 grasp_states,
                 TrajectoryCommandMsg.COMMAND_REPLACE,
@@ -572,6 +602,7 @@ class BuildPipeline:
         elif self._build_phase == 'clearing_drop':
             self._pickup_context = None
             self._build_phase = None
+            self._emit_phase('idle', detail='clearing_drop_complete')
             recovery_states = self._build_recovery_states(self._last_q)
             self._publish_trajectory(
                 recovery_states, TrajectoryCommandMsg.COMMAND_REPLACE,
@@ -583,6 +614,7 @@ class BuildPipeline:
         elif self._build_phase == 'connection_drop':
             self._pickup_context = None
             self._build_phase = None
+            self._emit_phase('idle', detail='connection_drop_complete')
             recovery_states = self._build_recovery_states(self._last_q)
             self._publish_trajectory(
                 recovery_states, TrajectoryCommandMsg.COMMAND_REPLACE,
@@ -685,6 +717,7 @@ class BuildPipeline:
             'phase': 'clearing_drop',
         }
         self._build_phase = 'clearing_drop'
+        self._emit_phase('clearing_drop')
 
     def on_grip_check_response(
         self,
@@ -737,6 +770,16 @@ class BuildPipeline:
             f"Grip check response: quality={quality} "
             f"diag={diagonal_score:.2f} height={height_score:.2f}"
         )
+
+        quality_names = {
+            GRIP_NO_FRAME: 'NO_FRAME', GRIP_DIAGONAL: 'DIAGONAL',
+            GRIP_PARTIAL: 'PARTIAL', GRIP_LOW: 'LOW', GRIP_HIGH: 'HIGH',
+        }
+        self._emit('detection', {
+            'grip_quality': quality_names.get(quality, 'GOOD'),
+            'diagonal_score': diagonal_score,
+            'height_score': height_score,
+        })
 
         if quality == GRIP_NO_FRAME:
             self.logger.warn(
@@ -791,6 +834,7 @@ class BuildPipeline:
     def proceed_to_connection_detection(self) -> None:
         """Send trajectory to detection pose for grip connection check."""
         self._build_phase = 'grip_connection_detection'
+        self._emit_phase('grip_connection_detection')
         state_q = Q_CONNECTION_CHECK.copy()
         states = [
             TrajectoryState(
@@ -923,6 +967,7 @@ class BuildPipeline:
             'phase': 'connection_drop',
         }
         self._build_phase = 'connection_drop'
+        self._emit_phase('connection_drop')
 
 
     # ── Phase 2: Approach ─────────────────────────────────────────────
@@ -1005,6 +1050,7 @@ class BuildPipeline:
         if (PLACEMENT_VERIFICATION
                 and self._scanner is not None):
             self._build_phase = 'scan'
+            self._emit_phase('scan', detail='placement_verification')
             self.executing_trajectory = False
             self._scanner.start_scan(
                 on_result=self._on_scan_result,
@@ -1017,8 +1063,12 @@ class BuildPipeline:
         """Confirm placement and advance to next object."""
         self.logger.debug("Confirming block placement")
         self.structure.confirm_block_placed()
+        self._emit('structure_update', {
+            'placed_grid': self.structure.placed_grid.tolist(),
+        })
         self.pending_placement = None
         self._build_phase = None
+        self._emit_phase('idle', detail='placement_confirmed')
         self._pickup_context = None
         self._precompute_manager.clear()
         self.process_next_object()
@@ -1037,6 +1087,9 @@ class BuildPipeline:
         """
         # Write rebuilt state back to structure
         self.structure.placed_grid = result.placed_grid
+        self._emit('structure_update', {
+            'placed_grid': self.structure.placed_grid.tolist(),
+        })
 
         self.pending_placement = None
         self._pickup_context = None
@@ -1046,6 +1099,7 @@ class BuildPipeline:
             # Build complete
             self.logger.info("Build complete — all cells filled")
             self._build_phase = None
+            self._emit_phase('idle', detail='build_complete')
             return
 
         # Store target for grasp planning
@@ -1054,6 +1108,7 @@ class BuildPipeline:
         self._in_hand_block = result.in_hand_block
         self._scan_unassigned = result.unassigned
         self._build_phase = None
+        self._emit_phase('idle', detail='scan_complete')
 
         # Prefer grasping an unassigned block matching the target type
         matching_unassigned = None
@@ -1140,6 +1195,7 @@ class BuildPipeline:
 
             if phase == 'grasp':
                 self._build_phase = 'grasp'
+                self._emit_phase('grasp')
                 self._publish_trajectory(
                     trajectory_states,
                     TrajectoryCommandMsg.COMMAND_REPLACE,
@@ -1164,6 +1220,7 @@ class BuildPipeline:
 
             elif phase == 'approach':
                 self._build_phase = 'approach'
+                self._emit_phase('approach')
                 self._publish_trajectory(
                     trajectory_states,
                     TrajectoryCommandMsg.COMMAND_REPLACE,
@@ -1176,6 +1233,7 @@ class BuildPipeline:
 
             elif phase == 'place':
                 self._build_phase = 'place'
+                self._emit_phase('place')
                 self.pending_placement = (
                     obj.obj_type if obj is not None else None
                 )
@@ -1191,6 +1249,7 @@ class BuildPipeline:
 
             elif phase == 'clearing_drop':
                 self._build_phase = 'clearing_drop'
+                self._emit_phase('clearing_drop')
                 self._publish_trajectory(
                     trajectory_states,
                     TrajectoryCommandMsg.COMMAND_REPLACE,
@@ -1199,6 +1258,7 @@ class BuildPipeline:
 
             elif phase == 'connection_drop':
                 self._build_phase = 'connection_drop'
+                self._emit_phase('connection_drop')
                 self._publish_trajectory(
                     trajectory_states,
                     TrajectoryCommandMsg.COMMAND_REPLACE,
@@ -1215,6 +1275,7 @@ class BuildPipeline:
     def clear_build_state(self) -> None:
         """Reset all 3-phase build state for recovery or restart."""
         self._build_phase = None
+        self._emit_phase('idle', detail='state_cleared')
         self._pickup_context = None
         self.pending_placement = None
         self._precompute_manager.clear()

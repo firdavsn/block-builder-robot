@@ -67,6 +67,7 @@ from legobuilder.config import (
     CALIBRATE_Z,
     CALIBRATE_XY,
     GRIP_CONNECTION_DETECTION,
+    DASHBOARD_SERVER_URL,
 )
 
 from legobuilder.brain.object_proc import ObjectProcessor
@@ -77,6 +78,7 @@ from legobuilder.brain.precompute import PrecomputeManager
 from legobuilder.brain.structure_scanner import StructureScanner
 from legobuilder.brain.calibration import Calibrator
 from legobuilder.brain import ros_bridge
+from legobuilder.brain.dashboard_client import create_post_event_fn
 
 
 # ── Structure marker colors (ObjectType int → RGBA) ───────────────────
@@ -186,6 +188,9 @@ class BrainNode(Node):
         )
         self.block_manipulator = BlockManipulator(tip_chain)
 
+        # ── Dashboard callback ──────────────────────────────────────────
+        self._post_event = create_post_event_fn(DASHBOARD_SERVER_URL)
+
         # ── Object processor ──────────────────────────────────────────
         self.object_processor = ObjectProcessor(self.logger, self.get_t)
 
@@ -211,6 +216,7 @@ class BrainNode(Node):
             structure=structure,
             logger=self.logger,
             max_retries=DIAGONAL_GRIP_MAX_RETRIES,
+            post_event_fn=self._post_event,
         )
 
         # ── Precompute manager ─────────────────────────────────────────
@@ -233,6 +239,7 @@ class BrainNode(Node):
                 get_t_fn=self.get_t,
                 structure=structure,
                 logger=self.logger,
+                post_event_fn=self._post_event,
             )
 
         # ── Node online status ────────────────────────────────────────
@@ -402,6 +409,7 @@ class BrainNode(Node):
                 logger=self.logger,
                 fkin_fn=lambda q: self.block_manipulator.fkin(q)[0],
                 get_current_q_fn=lambda: self._current_q,
+                post_event_fn=self._post_event,
             )
 
         # ── Worldmap contour detections (for structure scanning) ────────
@@ -430,7 +438,19 @@ class BrainNode(Node):
             recovery_handler=self.recovery_handler,
             precompute_manager=self.precompute_manager,
             scanner=self.structure_scanner,
+            post_event_fn=self._post_event,
         )
+
+        if structure is not None:
+            self._post_event({
+                'type': 'structure',
+                'source': 'brain',
+                'data': {
+                    'block_grid': structure.block_grid.tolist(),
+                    'placed_grid': structure.placed_grid.tolist(),
+                },
+                'timestamp': self.get_t(),
+            })
 
         self.logger.info("Brain node initialized and running...")
 
@@ -559,6 +579,17 @@ class BrainNode(Node):
             if t - self.ik_solver_last_seen > HEARTBEAT_TIMEOUT:
                 self.logger.warn("IK Solver went offline")
                 self.is_ik_solver_online = False
+
+        self._post_event({
+            'type': 'health',
+            'source': 'brain',
+            'data': {
+                'manipulator': self.is_manipulator_online,
+                'detector': self.is_detector_online,
+                'ik_solver': self.is_ik_solver_online,
+            },
+            'timestamp': t,
+        })
 
         # Trigger grid calibration once all nodes are online
         if (self.calibrator is not None
