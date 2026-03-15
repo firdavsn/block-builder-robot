@@ -78,6 +78,9 @@ IDLE_CHOMP_PAUSE         = 5.0   # seconds between bursts
 IDLE_CHOMP_INITIAL_DELAY = 1.0   # seconds idle before first chomp starts
 IDLE_CHOMP_CLOSED_RAD    = -0.15 # half-closed to reduce motor strain
 
+# ── Idle structure scanning ────────────────────────────────────────
+IDLE_SCAN_INTERVAL       = 4.0   # seconds between idle structure scans
+
 def grip_check_roll(p: np.ndarray) -> float:
     """Task-space roll that aligns gripper perpendicular to the arm.
 
@@ -108,6 +111,7 @@ DIAGONAL_GRIP_MAX_RETRIES = 2
 VISUAL_GRIP_CHECK = True
 DEPTH_ANYTHING_MODEL_ID = 'depth-anything/Depth-Anything-V2-Base-hf'
 DEPTH_SERVER_URL = 'http://localhost:8000'
+DASHBOARD_SERVER_URL = 'http://localhost:8001'
 
 # Image crop: remove left portion (background) before depth estimation
 GRIP_IMAGE_CROP_X = 0.65  # fraction of image width to remove from the left
@@ -165,6 +169,10 @@ ARC_HEIGHT = 0.2  # meters
 ARC_SPEED = 0.05  # m/s
 Q_READY = np.array([
     0, 0, pi/2, -0.785398, 0, GRIPPER_MOTOR_OPEN_RAD,
+])
+
+Q_SCAN = np.array([
+    -0.70, -0.05, 1.24, -1.09, 0, GRIPPER_MOTOR_OPEN_RAD,
 ])
 
 Q_CONNECTION_CHECK = np.array([

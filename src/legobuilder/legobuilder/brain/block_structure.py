@@ -21,6 +21,7 @@ from math import sqrt
 from legobuilder.brain.separation import BlockSeparation
 from legobuilder.config import (
     Q_READY,
+    Q_SCAN,
     JOINT_NAMES,
     BLOCK_SIZE,
     OUTER_RADIUS,
@@ -1051,7 +1052,7 @@ class BlockStructure:
         placement_roll : float
             Gripper roll for placement (radians).
         return_to_ready : bool
-            If True, append a final state returning to Q_READY.
+            If True, append a final state returning to Q_SCAN.
             Set False when verification follows immediately.
 
         Returns
@@ -1132,7 +1133,7 @@ class BlockStructure:
                 # 4. Return to ready
                 TrajectoryState(
                     final_state=ManipulatorState(
-                        q=Q_READY.copy(),
+                        q=Q_SCAN.copy(),
                         qd=np.zeros(len(JOINT_NAMES)),
                     ),
                     min_duration=self.PICK_DURATION,

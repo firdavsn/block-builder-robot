@@ -69,6 +69,7 @@ class Calibrator:
         logger,
         fkin_fn: Optional[Callable] = None,
         get_current_q_fn: Optional[Callable] = None,
+        post_event_fn=None,
     ):
         self._send_ik_request = send_ik_request_fn
         self._publish_trajectory = publish_trajectory_fn
@@ -80,6 +81,7 @@ class Calibrator:
         self.logger = logger
         self._fkin_fn = fkin_fn
         self._get_current_q_fn = get_current_q_fn
+        self._post_event = post_event_fn or (lambda e: None)
 
         self._state: str = self.IDLE
         self._on_complete: Optional[Callable] = None
@@ -102,6 +104,14 @@ class Calibrator:
         )
         self._xy_cal_timer = None
 
+
+    def _emit_state(self) -> None:
+        self._post_event({
+            'type': 'state_change',
+            'source': 'calibrator',
+            'data': {'state': self._state},
+            'timestamp': self._get_t(),
+        })
 
     # ── Public API ──────────────────────────────────────────────────
 
@@ -147,6 +157,7 @@ class Calibrator:
         if not success:
             self.logger.error("[CALIBRATE] IK failed for grid center")
             self._state = self.DONE
+            self._emit_state()
             if self._on_complete is not None:
                 self._on_complete()
             return
@@ -169,10 +180,12 @@ class Calibrator:
             self._detect_grid_coords()
         elif self._state == self.MOVE_TO_POS:
             self._state = self.SCAN
+            self._emit_state()
             self.logger.info("[CALIBRATE] At pos for z calibration, requesting scan")
             self._request_scan(ScanRequestMsg.IN_Z_CALIBRATION)
         elif self._state == self.MOVE_TO_XY_POS:
             self._state = self.SCAN
+            self._emit_state()
             self.logger.info("[CALIBRATE] At pos for xy calibration, requesting scan")
             self._request_scan(ScanRequestMsg.IN_XY_CALIBRATION)
             self._xy_cal_timer = self._create_timer(
@@ -300,6 +313,7 @@ class Calibrator:
     def _done(self):
         """Sets the state of the calibrator to done."""
         self._state = self.DONE
+        self._emit_state()
         self.logger.info("[CALIBRATE] Calibration scan complete")
         if self._on_complete is not None:
             self._on_complete()
@@ -308,6 +322,7 @@ class Calibrator:
     def _move_to_pos(self) -> None:
         """Move arm to next position in calibration of z."""
         self._state = self.MOVE_TO_POS
+        self._emit_state()
         target = self.calibrate_z_states[0]
         traj_states = [
             TrajectoryState(
@@ -329,6 +344,7 @@ class Calibrator:
     def _move_to_xy_pos(self) -> None:
         """Move arm to next position in calibration of xy."""
         self._state = self.MOVE_TO_XY_POS
+        self._emit_state()
         target = self.calibrate_xy_states[0]
         lift_state = ManipulatorState(
             p=np.array([target.p[0], target.p[1], CALIBRATE_SAFE_HEIGHT]),
@@ -360,6 +376,7 @@ class Calibrator:
     def _move_to_ready(self) -> None:
         """Move arm to Q_READY so it doesn't occlude the grid."""
         self._state = self.MOVE_TO_READY
+        self._emit_state()
         self.logger.info("[CALIBRATE] Moving arm to Q_READY before grid detection")
         self._publish_trajectory(
             [TrajectoryState(
@@ -376,6 +393,7 @@ class Calibrator:
     def _detect_grid_coords(self) -> None:
         """Request overhead camera grid corner detection."""
         self._state = self.DETECT_GRID_COORDS
+        self._emit_state()
         self.logger.info("[CALIBRATE] Requesting grid coord detection from overhead camera")
         self._request_scan(ScanRequestMsg.DETECT_GRID_COORDS)
 

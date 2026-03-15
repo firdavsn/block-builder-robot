@@ -102,6 +102,7 @@ class StructureScanner:
         get_t_fn: Callable,
         structure: BlockStructure,
         logger,
+        post_event_fn=None,
     ):
         self._send_ik_request = send_ik_request_fn
         self._publish_trajectory = publish_trajectory_fn
@@ -112,6 +113,7 @@ class StructureScanner:
 
         self.structure = structure
         self.logger = logger
+        self._post_event = post_event_fn or (lambda e: None)
 
         self._state: str = self.IDLE
         self._skip_orbit: bool = False
@@ -131,6 +133,14 @@ class StructureScanner:
         self._orbit_waypoints: list = []
         self._orbit_index: int = 0
         self._accumulated_detections: list = []
+
+    def _emit(self, event_type: str, data: dict) -> None:
+        self._post_event({
+            'type': event_type,
+            'source': 'scanner',
+            'data': data,
+            'timestamp': self._get_t(),
+        })
 
     # ── Entry point ───────────────────────────────────────────────────
 
@@ -166,6 +176,7 @@ class StructureScanner:
     def _transition_to_move_to_scan(self) -> None:
         """Plan and send trajectory to overhead scan position."""
         self._state = self.MOVE_TO_SCAN
+        self._emit('state_change', {'state': self.MOVE_TO_SCAN})
 
         scan_states = self._plan_scan_trajectory()
         if scan_states is None:
@@ -188,6 +199,7 @@ class StructureScanner:
     def _transition_to_dwell_scan(self) -> None:
         """Arm is at scan position; start periodic scanning."""
         self._state = self.DWELL_SCAN
+        self._emit('state_change', {'state': self.DWELL_SCAN})
         self.logger.info(
             f"Scan dwell: scanning for {VERIFY_SCAN_DWELL_TIME}s"
         )
@@ -203,6 +215,7 @@ class StructureScanner:
     def _transition_to_detect(self) -> None:
         """Request worldmap contour detection and start timeout."""
         self._state = self.DETECT
+        self._emit('state_change', {'state': self.DETECT})
         self.logger.info("Scan detect: requesting worldmap detection")
         if VERIFY_SCAN_SOURCE == 1:
             self._request_scan(ScanRequestMsg.DETECT_FROM_LATEST)
@@ -216,6 +229,7 @@ class StructureScanner:
     def _transition_to_orbit(self) -> None:
         """Generate orbit waypoints and start orbit scan sequence."""
         self._state = self.ORBIT
+        self._emit('state_change', {'state': self.ORBIT})
         self._orbit_waypoints = self._generate_orbit_waypoints()
         self._orbit_index = 0
         self._accumulated_detections = []
@@ -252,6 +266,7 @@ class StructureScanner:
             return
 
         self._state = self.ORBIT
+        self._emit('state_change', {'state': self.ORBIT, 'waypoint': self._orbit_index})
 
         pos, orient = self._orbit_waypoints[self._orbit_index]
         states = [
@@ -278,6 +293,7 @@ class StructureScanner:
     def _transition_to_orbit_dwell(self) -> None:
         """Dwell and scan at the current orbit position."""
         self._state = self.ORBIT_DWELL
+        self._emit('state_change', {'state': self.ORBIT_DWELL})
         self._cancel_timer('_scan_timer')
         self._cancel_timer('_dwell_end_timer')
         self._scan_timer = self._create_timer(
@@ -290,6 +306,7 @@ class StructureScanner:
     def _transition_to_orbit_detect(self) -> None:
         """Request detection at current orbit position."""
         self._state = self.ORBIT_DETECT
+        self._emit('state_change', {'state': self.ORBIT_DETECT})
         if VERIFY_SCAN_SOURCE == 1:
             self._request_scan(ScanRequestMsg.DETECT_FROM_LATEST)
         else:
@@ -479,6 +496,12 @@ class StructureScanner:
 
         self._cleanup_timers()
         self._state = self.IDLE
+        self._emit('state_change', {'state': self.IDLE})
+        self._emit('scan_result', {
+            'placed_count': int(np.count_nonzero(placed_grid)),
+            'unassigned_count': len(unassigned),
+            'target_cell': str(target_cell) if target_cell else None,
+        })
         self._ik_id = None
         self._ik_data = None
         self._waiting_for_ik = False
@@ -627,6 +650,7 @@ class StructureScanner:
         """Reset all scanner state."""
         self._cleanup_timers()
         self._state = self.IDLE
+        self._emit('state_change', {'state': self.IDLE})
         self._skip_orbit = False
         self._ik_id = None
         self._ik_data = None
