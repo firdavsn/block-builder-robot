@@ -39,10 +39,8 @@ from legobuilder.config import (
     VERIFY_SCAN_TILT,
     VERIFY_TARGET_CENTERED,
     BLOCK_TOP_OFFSET,
-    MAX_GRID_SIZE,
     PICK_Z,
     grip_check_roll,
-    wrap_roll
 )
 
 from legobuilder_interfaces.msg import (
@@ -250,175 +248,6 @@ def identify_misplaced_block(
             np.array(det.center_xyz) - target_world_pos
         ),
     )
-
-def _conv_to_obj(
-    obj_type_val: int,
-    center_xyz: tuple[float, float, float],
-    angle: float = 0.0,
-) -> Object:
-    """Helper to convert type value and position to an Object."""
-    cx, cy = center_xyz[0], center_xyz[1]
-    half = BLOCK_SIZE / 2
-    ca, sa = cos(angle), sin(angle)
-    # Corners of a square rotated by angle around center
-    offsets = [(-half, half), (half, half), (half, -half), (-half, -half)]
-    corner_xys = [
-        (cx + dx * ca - dy * sa, cy + dx * sa + dy * ca)
-        for dx, dy in offsets
-    ]
-    return Object(
-        t=0,
-        frame_idx=0,
-        obj_type=obj_type_val,
-        center_uv=(0, 0),
-        center_xyz=center_xyz,
-        angle=angle,
-        corner_xys=corner_xys,
-        corner_uvs=None,
-        face_conns_xyzs=None,
-    )
-
-def compute_best_pickup_roll(
-    obj: Object,
-    all_detections: list[Object],
-) -> float:
-    """Compute pickup roll that avoids the most obstructed side.
-
-    For each of the 4 faces of ``obj``, computes the minimum distance
-    to any face of any other detected block. The face with the highest
-    obstruction (smallest min distance) is identified, and the roll is
-    chosen so the gripper jaws avoid that side.
-    """
-    base_roll = -obj.angle if obj.angle is not None else 0.0
-
-    if obj.corner_xys is None or len(obj.corner_xys) != 4:
-        return base_roll
-
-    obj_corners_3d = [
-        np.array([cx, cy, obj.center_xyz[2]])
-        for (cx, cy) in obj.corner_xys
-    ]
-
-    # 4 faces: (0,1)=top, (2,3)=bottom, (0,3)=left, (1,2)=right
-    face_indices = [(0, 1), (2, 3), (0, 3), (1, 2)]
-    obj_face_centers = [
-        (obj_corners_3d[i] + obj_corners_3d[j]) / 2
-        for (i, j) in face_indices
-    ]
-
-    # Collect face centers from all OTHER detected blocks
-    other_face_centers = []
-    for det in all_detections:
-        if det is obj:
-            continue
-        if det.corner_xys is None or len(det.corner_xys) != 4:
-            continue
-        det_corners_3d = [
-            np.array([cx, cy, det.center_xyz[2]])
-            for (cx, cy) in det.corner_xys
-        ]
-        for (i, j) in face_indices:
-            other_face_centers.append(
-                (det_corners_3d[i] + det_corners_3d[j]) / 2
-            )
-
-    if not other_face_centers:
-        return base_roll
-
-    # For each face, find min distance to any other block's face
-    face_min_dists = []
-    for fc in obj_face_centers:
-        min_dist = min(np.linalg.norm(fc - ofc) for ofc in other_face_centers)
-        face_min_dists.append(min_dist)
-
-    # Find the most obstructed face (smallest min distance)
-    worst_face_idx = int(np.argmin(face_min_dists))
-
-    # After cv2.boxPoints → pixel2world, indices 0,1 map to the
-    # LEFT/RIGHT faces (not top/bottom as the Direction enum labels
-    # suggest).  At base_roll the gripper jaws grip these faces, so
-    # when they are obstructed we rotate by pi/2 to grip the other pair.
-    if worst_face_idx in (0, 1):  # worst is left or right
-        return wrap_roll(base_roll + pi / 2)
-    else:  # worst is top or bottom → default is fine
-        return base_roll
-
-
-def debug_plot_pickup_roll(
-    obj: Object,
-    all_detections: list[Object],
-) -> None:
-    """Visualise face-obstruction distances used by compute_best_pickup_roll.
-
-    Draws every block as a rotated square and, for each of the target
-    obj's 4 faces, lines from the face center to every other block's
-    face centers (one colour per face).
-    """
-    import matplotlib.pyplot as plt
-    import matplotlib.patches as patches
-
-    face_indices = [(0, 1), (2, 3), (0, 3), (1, 2)]
-    face_colors = ['red', 'blue', 'green', 'orange']
-    face_labels = ['face0 (0,1)', 'face1 (2,3)', 'face2 (0,3)', 'face3 (1,2)']
-
-    fig, ax = plt.subplots(1, 1, figsize=(10, 10))
-
-    def _draw_block(corners, color='black', lw=1.5, label=None):
-        xs = [c[0] for c in corners] + [corners[0][0]]
-        ys = [c[1] for c in corners] + [corners[0][1]]
-        ax.plot(xs, ys, color=color, lw=lw, label=label)
-        for idx, (cx, cy) in enumerate(corners):
-            ax.annotate(str(idx), (cx, cy), fontsize=7, ha='center', va='center')
-
-    # Draw target block
-    if obj.corner_xys is not None and len(obj.corner_xys) == 4:
-        _draw_block(obj.corner_xys, color='black', lw=2.5, label='target')
-        obj_corners = [np.array([cx, cy]) for cx, cy in obj.corner_xys]
-        obj_face_centers = [
-            (obj_corners[i] + obj_corners[j]) / 2 for i, j in face_indices
-        ]
-
-        # Collect other face centers
-        other_face_centers = []
-        for det in all_detections:
-            if det is obj:
-                continue
-            if det.corner_xys is None or len(det.corner_xys) != 4:
-                continue
-            det_corners = [np.array([cx, cy]) for cx, cy in det.corner_xys]
-            for i, j in face_indices:
-                other_face_centers.append((det_corners[i] + det_corners[j]) / 2)
-
-        # Draw lines from each target face center to all other face centers
-        for fi, (fc, color, lbl) in enumerate(
-            zip(obj_face_centers, face_colors, face_labels)
-        ):
-            ax.plot(fc[0], fc[1], 'o', color=color, ms=8, zorder=5)
-            ax.annotate(lbl, (fc[0], fc[1]), fontsize=8, color=color,
-                        xytext=(5, 5), textcoords='offset points')
-            for ofc in other_face_centers:
-                dist = np.linalg.norm(fc - ofc)
-                ax.plot([fc[0], ofc[0]], [fc[1], ofc[1]],
-                        color=color, lw=0.6, alpha=0.4)
-                mid = (fc + ofc) / 2
-                ax.annotate(f'{dist:.3f}', mid, fontsize=6, color=color, alpha=0.7)
-
-    # Draw other blocks
-    for idx, det in enumerate(all_detections):
-        if det is obj:
-            continue
-        if det.corner_xys is not None and len(det.corner_xys) == 4:
-            _draw_block(det.corner_xys, color='gray', lw=1.2,
-                        label=f'det {idx}' if idx < 5 else None)
-
-    ax.set_aspect('equal')
-    ax.legend(loc='upper left', fontsize=8)
-    ax.set_title('compute_best_pickup_roll debug')
-    ax.set_xlabel('x (m)')
-    ax.set_ylabel('y (m)')
-    plt.tight_layout()
-    plt.show()
-
 
 class PlacementVerifier:
     """Post-placement verification and recovery state machine.
@@ -1148,28 +977,7 @@ class PlacementVerifier:
             return
 
         all_detections = self._get_all_detections()
-        # Include invisible placed blocks in the scene to inform pickup roll choice
-        for r, c, l in self.structure.invisible_blocks:
-            pos = self.structure.get_world_position(r, c, l)
-            pos_tuple = (pos[0], pos[1], pos[2])
-            all_detections.append(_conv_to_obj(
-                obj.obj_type.value,
-                pos_tuple
-            ))
-        # Include three closest base grid blocks if the misplaced block is on the table
-        if z < BLOCK_SIZE:
-            base_positions = []
-            for row in range(MAX_GRID_SIZE['length']):
-                for col in range(MAX_GRID_SIZE['width']):
-                    pos = self.structure.get_world_position(row, col, 0)
-                    dist = np.linalg.norm(pos[:2] - np.array([x, y]))
-                    base_positions.append((dist, pos))
-            base_positions.sort(key=lambda t: t[0])
-            for _, pos in base_positions[:3]:
-                pos_tuple = (pos[0], pos[1], pos[2])
-                all_detections.append(_conv_to_obj(obj.obj_type.value, pos_tuple))
-
-        pick_roll = compute_best_pickup_roll(obj, all_detections)
+        pick_roll = self.structure.compute_pickup_roll(obj, all_detections)
         pick_o = np.array([self.PICK_TILT, pick_roll])
 
         states = [

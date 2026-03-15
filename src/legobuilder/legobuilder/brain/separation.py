@@ -13,6 +13,8 @@ import numpy as np
 from legobuilder.config import (
     BASE_MOTOR_POS,
     BLOCK_SIZE,
+    BLOCK_TOP_OFFSET,
+    PILE_CENTER,
     SEPARATION_TILT_HEIGHT,
     SEPARATION_TILT_ANGLE,
     SEPARATION_INNER_THRESHOLD,
@@ -150,6 +152,65 @@ class BlockSeparation:
                 min_duration=self.pick_duration / 1.5,
             ),
         ])
+
+        return states
+
+    def plan_relocate_and_separate(
+        self,
+        p_pick: np.ndarray,
+        connected_directions: set[Direction],
+        center_z: float,
+    ) -> list[TrajectoryState]:
+        """Move connected blocks above pile area, then separate.
+
+        Used when a connected block is picked up from the 6x6 grid area.
+        Moves the group laterally over the pile before doing the tilt
+        maneuver so detached blocks fall into the pile, not onto the
+        structure.
+
+        Parameters
+        ----------
+        p_pick : np.ndarray
+            Original pick position on the grid.
+        connected_directions : set[Direction]
+            Directions with magnetic connections.
+        center_z : float
+            The detected center_z of the block being picked.
+        """
+        # Pile surface is BLOCK_SIZE lower than the base grid surface,
+        # so when relocating from the grid, lower by one BLOCK_SIZE.
+        pick_z = center_z + PICK_Z
+        if center_z >= BLOCK_SIZE:
+            pile_z = pick_z - BLOCK_SIZE
+        else:
+            pile_z = pick_z
+
+        p_pile = np.array([PILE_CENTER[0], PILE_CENTER[1], pile_z])
+        grip_roll = get_grip_check_roll(p_pick)
+
+        states = [
+            # Lift above pick position to clear structure blocks
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=p_pick + np.array([0, 0, SEPARATION_TILT_HEIGHT]),
+                    o=np.array([self.pick_tilt, grip_roll]),
+                    gripper_open=False,
+                ),
+                min_duration=self.pick_duration / 1.5,
+            ),
+            # Move laterally above pile area
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    p=p_pile + np.array([0, 0, SEPARATION_TILT_HEIGHT]),
+                    o=np.array([self.pick_tilt, get_grip_check_roll(p_pile)]),
+                    gripper_open=False,
+                ),
+                min_duration=self.pick_duration,
+            ),
+        ]
+
+        # Separation tilt maneuver at the pile position
+        states.extend(self.plan_single_face(p_pile, connected_directions))
 
         return states
 

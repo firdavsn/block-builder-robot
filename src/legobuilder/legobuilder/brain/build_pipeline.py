@@ -13,7 +13,9 @@ import numpy as np
 from legobuilder.kinematics.trajectory import TrajectoryState
 from legobuilder.kinematics.block_manipulator import ManipulatorState
 
-from legobuilder.brain.block_structure import BlockStructure, is_point_reachable
+from legobuilder.brain.block_structure import (
+    BlockStructure, is_point_reachable, _make_virtual_object,
+)
 from legobuilder.brain.ros_bridge import apply_ik_solutions
 from legobuilder.schemas import ObjectType, Object
 
@@ -918,24 +920,18 @@ class BuildPipeline:
         self.proceed_to_approach()
 
     def _complete_connection_drop(self) -> None:
-        """Drop connected blocks near the original pickup position.
+        """Drop connected blocks in the most spacious pile area.
 
-        Drops at a fixed offset from the original pickup position.
+        Uses _find_pile_drop_xy to find the least occupied region
+        of the pile, regardless of where the block was picked from.
         """
         from legobuilder.config import grip_check_roll as get_grip_check_roll
 
         self.logger.info(
-            "Connected blocks detected, dropping near pickup"
+            "Connected blocks detected, dropping in pile"
         )
 
-        p_pick = self._pickup_context['p_pick']
-
-        # Drop at a fixed offset from the pickup position
-        drop_xy = p_pick[:2] + np.array([0.05, 0])
-        if drop_xy[0] <= 0:
-            drop_xy[0] = p_pick[0]
-        if drop_xy[1] <= 0:
-            drop_xy[1] = p_pick[1]
+        drop_xy = self._find_pile_drop_xy(PILE_CENTER[:2].copy())
 
         drop_p = np.array([
             drop_xy[0], drop_xy[1], CONNECTION_DROP_HEIGHT
@@ -1160,16 +1156,27 @@ class BuildPipeline:
         p_block = self.structure.get_world_position(row, col, layer)
         p_pick = p_block + np.array([0, 0, BLOCK_SIZE / 4 + BLOCK_TOP_OFFSET])
 
-        # Choose a gripper roll that avoids colliding with neighboring
-        # placed blocks.  Start with the radial roll (pointing away from
-        # the arm base), then use the same mating-face logic as placement
-        # to rotate 90° if the fingers would hit an occupied neighbor.
-        mating_faces = self.structure.get_horizontal_mating_faces(
-            row, col, layer, use_placed_grid=True,
+        # Build virtual Object + neighbor detections from grid data so
+        # compute_pickup_roll can choose a roll avoiding obstructions.
+        virtual_obj = _make_virtual_object(
+            wrong_type.value,
+            (p_block[0], p_block[1], p_block[2]),
+            angle=self.structure.roll,
         )
-        initial_roll = get_grip_check_roll(p_pick)
-        pickup_roll = self.structure.compute_placement_roll(
-            mating_faces, initial_roll,
+        neighbor_detections = []
+        for dr, dc in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+            nr, nc = row + dr, col + dc
+            pg = self.structure.placed_grid
+            if (0 <= nr < pg.shape[0] and 0 <= nc < pg.shape[1]
+                    and pg[nr, nc, layer] != 0):
+                npos = self.structure.get_world_position(nr, nc, layer)
+                neighbor_detections.append(_make_virtual_object(
+                    int(pg[nr, nc, layer]),
+                    (npos[0], npos[1], npos[2]),
+                    angle=self.structure.roll,
+                ))
+        pickup_roll = self.structure.compute_pickup_roll(
+            virtual_obj, neighbor_detections,
         )
         pick_o = np.array([PICK_TILT, pickup_roll])
 

@@ -67,7 +67,7 @@ GRIPPER_MOTOR_OPEN_RAD     =  0.0
 GRIPPER_PRISMATIC_CLOSED_M =  0.015
 GRIPPER_PRISMATIC_OPEN_M   =  0.0
 GRIPPER_JOINT_INDEX = JOINT_NAMES.index("tip_slide")  # 5
-GRIP_FAILURE_POSITION_THRESHOLD = 0.03  # rad — within this of fully closed = empty
+GRIP_FAILURE_EFFORT_THRESHOLD = -0.7   # Nm — effort > this means no block held
 GRIP_FAILURE_CONSECUTIVE_FRAMES = 10   # ticks at 100Hz = 100ms debounce
 
 # ── Idle chomp animation ────────────────────────────────────────────
@@ -390,7 +390,7 @@ MAX_PLACEMENT_VERIFY_RETRIES = 2
 MAX_VERIFY_GRIP_RETRIES = 2             # max recovery grasp retries on grip failure
 VERIFY_MOVE_DURATION = 2.0              # seconds for verification movements
 ORBIT_SCAN_POSITIONS = 3
-ORBIT_SCAN_RADIUS = 0.05             # m lateral offset from target
+ORBIT_SCAN_RADIUS = 0             # m lateral offset from target
 ORBIT_SCAN_HEIGHT = 0.50              # m above target for orbit viewpoints
 ORBIT_SCAN_DWELL_TIME = 1.0            # seconds at each orbit position
 VERIFY_SCAN_TILT = -3 * pi / 4         # tilt that makes EE camera face straight down
@@ -422,7 +422,7 @@ ARM_OCCLUSION_RADII = {
 }
 
 BLOCK_TOP_OFFSET = 0.01
-PICK_Z = 3 * BLOCK_SIZE / 4 + BLOCK_TOP_OFFSET # Small offset to pick from the top
+PICK_Z = 3 * BLOCK_SIZE / 4 + BLOCK_TOP_OFFSET # Small offset to pick from the top; NOTE: assume center_z is at bottom of block not middle
 PICK_Z_CLEARING = BLOCK_SIZE / 2 + BLOCK_TOP_OFFSET  # ~34mm, grips at block midpoint for firmer hold
 PICK_TILT = -pi          # gripper pointing straight down
 # ── Gravity Compensation ────────────────────────────────────────────

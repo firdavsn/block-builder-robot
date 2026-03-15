@@ -18,7 +18,7 @@ from legobuilder.kinematics.kinematic_chain import KinematicChain
 from legobuilder.config import (
     Q_READY, LAMBDA,
     GRIPPER_JOINT_INDEX, GRIPPER_MOTOR_CLOSED_RAD, GRIPPER_MOTOR_OPEN_RAD,
-    GRIP_FAILURE_POSITION_THRESHOLD,
+    GRIP_FAILURE_EFFORT_THRESHOLD,
 )
 from legobuilder.kinematics.block_manipulator import ManipulatorState
 
@@ -186,27 +186,41 @@ class Trajectory:
         q_curr : np.ndarray
             Current joint configuration to hold.
         """
+        if len(self.trajectory_states) > 0:
+            is_gripper_open = self.trajectory_states[0].final_state.gripper_open
+        else:
+            is_gripper_open = None
         self.trajectory_states = deque([])
-        self.q0 = q_curr
+        gripper_state = self.q0[GRIPPER_JOINT_INDEX]
+        self.q0 = q_curr.copy()
+        if is_gripper_open == False:
+            self.q0[GRIPPER_JOINT_INDEX] = GRIPPER_MOTOR_CLOSED_RAD
+        elif is_gripper_open == True:
+            self.q0[GRIPPER_JOINT_INDEX] = q_curr[GRIPPER_JOINT_INDEX]
+        else:
+            self.q0[GRIPPER_JOINT_INDEX] = gripper_state
         self.qd0 = qd_curr
         self.logger.debug(
             "Cleared all trajectory states. Holding current position."
         )
 
-    def check_grip_failure(self, actual_q: np.ndarray) -> bool:
+    def check_grip_failure(self, actual_q: np.ndarray,
+                           actual_tau: np.ndarray) -> bool:
         """Check if gripper should be holding an object but is not.
 
         Returns True when all of the following are true:
         1. The current segment commands gripper closed.
         2. The segment started with gripper already closed (holding,
            not in the process of closing).
-        3. The actual gripper position is within threshold of fully
-           closed (meaning nothing is between the fingers).
+        3. The gripper effort is above the threshold (close to 0),
+           meaning no block resistance.
 
         Arguments
         ---------
         actual_q : np.ndarray
             Current actual joint positions from motor feedback.
+        actual_tau : np.ndarray
+            Current actual joint efforts from motor feedback.
 
         Returns
         -------
@@ -233,17 +247,14 @@ class Trajectory:
         if state._q_init[GRIPPER_JOINT_INDEX] > midpoint:
             return False
 
-        actual_gripper = actual_q[GRIPPER_JOINT_INDEX]
-        is_fail = (
-            abs(actual_gripper - GRIPPER_MOTOR_CLOSED_RAD)
-            < GRIP_FAILURE_POSITION_THRESHOLD
-        )
-        
-        # if is_fail:
-        #     self.logger.info(f"grip failed. actual_gripper: {actual_gripper:.2f}, abs diff: {abs(actual_gripper - GRIPPER_MOTOR_CLOSED_RAD):.2f}")
-        # else:
-        #     self.logger.info(f"grip didn't fail. actual_gripper: {actual_gripper:.2f}, abs diff: {abs(actual_gripper - GRIPPER_MOTOR_CLOSED_RAD):.2f}")
-        
+        actual_effort = actual_tau[GRIPPER_JOINT_INDEX]
+        is_fail = actual_effort > GRIP_FAILURE_EFFORT_THRESHOLD
+
+        if is_fail:
+            self.logger.info(f"grip failed. effort: {actual_effort:.2f} Nm")
+        else:
+            self.logger.info(f"grip ok. effort: {actual_effort:.2f} Nm")
+
         return is_fail
 
     def get_update(

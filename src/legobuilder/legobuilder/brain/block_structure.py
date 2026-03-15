@@ -8,7 +8,7 @@ Used by BuildPipeline to coordinate the 3-phase build state machine.
 import numpy as np
 import json
 from collections import deque
-from math import atan2, pi
+from math import atan2, cos, pi, sin
 from copy import deepcopy
 from typing import Optional
 
@@ -36,6 +36,7 @@ from legobuilder.config import (
     grip_check_roll as get_grip_check_roll,
     wrap_roll,
     PILE_X_MIN,
+    MAX_GRID_SIZE,
 )
 
 
@@ -62,6 +63,37 @@ def is_point_reachable(p: np.ndarray) -> bool:
             or p[0] <= 0 or p[1] <= 0 or p[2] < 0):
         return False
     return True
+
+
+def _make_virtual_object(
+    obj_type_val: int,
+    center_xyz: tuple[float, float, float],
+    angle: float = 0.0,
+) -> Object:
+    """Create a virtual Object from type value and position.
+
+    Reconstructs corner_xys from center and angle so the object can
+    participate in face-distance calculations.
+    """
+    cx, cy = center_xyz[0], center_xyz[1]
+    half = BLOCK_SIZE / 2
+    ca, sa = cos(angle), sin(angle)
+    offsets = [(-half, half), (half, half), (half, -half), (-half, -half)]
+    corner_xys = [
+        (cx + dx * ca - dy * sa, cy + dx * sa + dy * ca)
+        for dx, dy in offsets
+    ]
+    return Object(
+        t=0,
+        frame_idx=0,
+        obj_type=obj_type_val,
+        center_uv=(0, 0),
+        center_xyz=center_xyz,
+        angle=angle,
+        corner_xys=corner_xys,
+        corner_uvs=None,
+        face_conns_xyzs=None,
+    )
 
 
 class BlockStructure:
@@ -749,6 +781,105 @@ class BlockStructure:
 
         return wrap_roll(result)
 
+    def compute_pickup_roll(
+        self,
+        obj: Object,
+        all_detections: list[Object],
+    ) -> float:
+        """Compute pickup roll that avoids the most obstructed side.
+
+        For each of the 4 faces of *obj*, computes the minimum distance
+        to any face of any other detected block (including invisible
+        blocks and nearby base-grid positions).  The face with the
+        highest obstruction (smallest min distance) is identified, and
+        the roll is chosen so the gripper jaws avoid that side.
+
+        Arguments
+        ---------
+        obj : Object
+            The block to be picked up.
+        all_detections : list[Object]
+            Other detected blocks in the scene.
+
+        Returns
+        -------
+        float
+            Chosen pickup roll (radians).
+        """
+        base_roll = -obj.angle if obj.angle is not None else 0.0
+
+        if obj.corner_xys is None or len(obj.corner_xys) != 4:
+            return base_roll
+
+        # Augment detections with invisible (occluded) placed blocks
+        augmented = list(all_detections)
+        for r, c, l in self.invisible_blocks:
+            pos = self.get_world_position(r, c, l)
+            augmented.append(_make_virtual_object(
+                self.placed_grid[r, c, l], (pos[0], pos[1], pos[2]),
+            ))
+
+        # If block is near the table, include closest base-grid positions
+        if obj.center_xyz[2] < BLOCK_SIZE:
+            ox, oy = obj.center_xyz[0], obj.center_xyz[1]
+            base_positions = []
+            for row in range(MAX_GRID_SIZE['length']):
+                for col in range(MAX_GRID_SIZE['width']):
+                    pos = self.get_world_position(row, col, 0)
+                    dist = np.linalg.norm(pos[:2] - np.array([ox, oy]))
+                    base_positions.append((dist, pos))
+            base_positions.sort(key=lambda t: t[0])
+            for _, pos in base_positions[:3]:
+                augmented.append(_make_virtual_object(
+                    1, (pos[0], pos[1], pos[2]),
+                ))
+
+        # Compute face centers of the target object
+        obj_corners_3d = [
+            np.array([cx, cy, obj.center_xyz[2]])
+            for (cx, cy) in obj.corner_xys
+        ]
+        face_indices = [(0, 1), (2, 3), (0, 3), (1, 2)]
+        obj_face_centers = [
+            (obj_corners_3d[i] + obj_corners_3d[j]) / 2
+            for (i, j) in face_indices
+        ]
+
+        # Collect face centers from all other blocks
+        other_face_centers = []
+        for det in augmented:
+            if det is obj:
+                continue
+            if det.corner_xys is None or len(det.corner_xys) != 4:
+                continue
+            det_corners_3d = [
+                np.array([cx, cy, det.center_xyz[2]])
+                for (cx, cy) in det.corner_xys
+            ]
+            for (i, j) in face_indices:
+                other_face_centers.append(
+                    (det_corners_3d[i] + det_corners_3d[j]) / 2
+                )
+
+        if not other_face_centers:
+            return base_roll
+
+        # For each face, find min distance to any other block's face
+        face_min_dists = []
+        for fc in obj_face_centers:
+            min_dist = min(
+                np.linalg.norm(fc - ofc) for ofc in other_face_centers
+            )
+            face_min_dists.append(min_dist)
+
+        worst_face_idx = int(np.argmin(face_min_dists))
+
+        # Indices 0,1 correspond to the faces the gripper jaws grip
+        # at base_roll.  When they are obstructed, rotate by pi/2.
+        if worst_face_idx in (0, 1):
+            return wrap_roll(base_roll + pi / 2)
+        return base_roll
+
     # ── 3-Phase trajectory planning ───────────────────────────────────
 
     def plan_grasp(
@@ -811,7 +942,7 @@ class BlockStructure:
                 num_connected_faces = len(detected_obj.face_conns_xyzs)
                 x, y = detected_obj.center_xyz[0], detected_obj.center_xyz[1]
                 center_z = detected_obj.center_xyz[2]
-                p_pick = np.array([x, y, center_z + BLOCK_SIZE / 4 + BLOCK_TOP_OFFSET])
+                p_pick = np.array([x, y, center_z + PICK_Z])
 
                 if not is_point_reachable(p_pick):
                     continue
@@ -851,9 +982,9 @@ class BlockStructure:
         x, y = obj.center_xyz[0], obj.center_xyz[1]
         center_z = obj.center_xyz[2]
         if clearing_obj is not None:
-            pick_z = center_z + BLOCK_TOP_OFFSET
+            pick_z = center_z + BLOCK_TOP_OFFSET + BLOCK_SIZE/2
         else:
-            pick_z = center_z + BLOCK_SIZE / 4 + BLOCK_TOP_OFFSET
+            pick_z = center_z + PICK_Z
         p_pick = np.array([x, y, pick_z])
 
         pickup_roll = -obj.angle if obj.angle is not None else 0.0
@@ -909,9 +1040,15 @@ class BlockStructure:
 
         # Separation trajectory (if attached)
         if blocks_attached == 1:
-            sep_states = self.separator.plan_single_face(
-                p_pick, connected_directions
-            )
+            if p_pick[0] <= PILE_X_MIN:
+                # Block is on the grid — relocate above pile before separating
+                sep_states = self.separator.plan_relocate_and_separate(
+                    p_pick, connected_directions, center_z,
+                )
+            else:
+                sep_states = self.separator.plan_single_face(
+                    p_pick, connected_directions
+                )
             states.extend(sep_states)
 
         # 4. Lift (roll aligned for grip check)
