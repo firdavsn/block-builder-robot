@@ -1384,6 +1384,7 @@ class BuildPipeline:
         pickup_roll = self.structure.compute_pickup_roll(
             virtual_obj, neighbor_detections,
         )
+        self.logger.info(f"start_mistake_removal pickup_roll={pickup_roll}")
         pick_o = np.array([PICK_TILT, pickup_roll])
 
         approach_height = self.structure.APPROACH_HEIGHT
