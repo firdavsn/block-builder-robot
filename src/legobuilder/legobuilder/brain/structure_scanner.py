@@ -471,7 +471,12 @@ class StructureScanner:
             placed_grid, unassigned, self.structure,
         )
         if self._unreachable_tracker is not None:
-            self._unreachable_tracker.update(current_unreachable)
+            self._unreachable_tracker.update(
+                current_unreachable,
+                block_grid=self.structure.block_grid,
+                placed_grid=placed_grid,
+            )
+            self.logger.info(f"unreachable_blocks: {self._unreachable_tracker.get_all_statuses()}")
             skip_cells = (
                 set(current_unreachable.keys())
                 | self._unreachable_tracker.ignored_cells
@@ -480,6 +485,20 @@ class StructureScanner:
             skip_cells = (
                 set(current_unreachable.keys())
                 if current_unreachable else None
+            )
+
+        # Filter unreachable blocks from unassigned so the pipeline
+        # doesn't attempt to grasp them.
+        if skip_cells and unassigned:
+            unassigned = [
+                obj for obj in unassigned
+                if not (
+                    obj.obj_type.is_block()
+                    and self.structure.world_to_grid(*obj.center_xyz) in skip_cells
+                )
+            ]
+            unassigned_types = (
+                [det.obj_type for det in unassigned] if unassigned else None
             )
 
         target_cell, block_type, is_mistake = next_target_block(

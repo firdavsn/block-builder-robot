@@ -176,6 +176,8 @@ def next_target_block(
             cv, block_grid, placed_grid, unassigned_types, available_blocks,
         )
         if mistake is not None:
+            if skip_cells and mistake in skip_cells:
+                continue  # unreachable — nod gesture handles it
             # Return the mistake cell — block_type is what is *currently*
             # placed there (the wrong block that needs to be removed).
             wrong_val = placed_grid[mistake]

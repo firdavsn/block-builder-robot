@@ -393,7 +393,7 @@ class BuildPipeline:
                 self._precompute_manager.validate_queue(
                     [], self.is_in_occlusion_zone,
                 )
-            elif not self.executing_trajectory:
+            elif not self.executing_trajectory and self._primary_ik_id is None:
                 self._mark_idle()
             return
 
@@ -421,9 +421,17 @@ class BuildPipeline:
             if not self._needed_type_in_pile(detected_pile):
                 self._mark_idle()
                 return
-            else:
-                self._gesture_manager.stop_idle()
-                self._idle_since = None
+
+            # Let nod gesture complete before starting a pickup
+            if self._gesture_manager.state in (
+                self._gesture_manager.MOVE_TO_NOD,
+                self._gesture_manager.NODDING,
+                self._gesture_manager.POST_NOD_PAUSE,
+            ):
+                return
+
+            self._gesture_manager.stop_idle()
+            self._idle_since = None
 
             # Prefer unassigned blocks from last scan over pile
             if self._scan_unassigned and self._next_block_type is not None:
@@ -518,6 +526,14 @@ class BuildPipeline:
         )
         obj, grasp_states, context = result
         if obj is None or grasp_states is None:
+            # plan_grasp failed — remove the object we re-inserted so
+            # the pipeline doesn't retry the same unreachable block.
+            failed = self._precompute_manager.pending_objects.pop(0)
+            if self._scan_unassigned:
+                try:
+                    self._scan_unassigned.remove(failed)
+                except ValueError:
+                    pass
             self.executing_trajectory = False
             self.occlusion_footprint = []
             return
@@ -578,27 +594,23 @@ class BuildPipeline:
             self._scanner.on_trajectory_complete()
         elif self._build_phase == 'clearing_drop':
             self._pickup_context = None
-            self._build_phase = None
-            self._emit_phase('idle', detail='clearing_drop_complete')
-            recovery_states = self._build_recovery_states(self._last_q)
-            self._publish_trajectory(
-                recovery_states, TrajectoryCommandMsg.COMMAND_REPLACE,
-            )
-            self.executing_trajectory = True
+            self._build_phase = 'scan'
+            self.executing_trajectory = False
             self.logger.info(
-                "Clearing drop complete, returning to Q_SCAN for rescan"
+                "Clearing drop complete, triggering rescan"
+            )
+            self._scanner.start_scan(
+                on_result=self._on_scan_result,
             )
         elif self._build_phase == 'connection_drop':
             self._pickup_context = None
-            self._build_phase = None
-            self._emit_phase('idle', detail='connection_drop_complete')
-            recovery_states = self._build_recovery_states(self._last_q)
-            self._publish_trajectory(
-                recovery_states, TrajectoryCommandMsg.COMMAND_REPLACE,
-            )
-            self.executing_trajectory = True
+            self._build_phase = 'scan'
+            self.executing_trajectory = False
             self.logger.info(
-                "Connection drop complete, returning to Q_SCAN for rescan"
+                "Connection drop complete, triggering rescan"
+            )
+            self._scanner.start_scan(
+                on_result=self._on_scan_result,
             )
         elif self._build_phase == 'mistake_drop':
             self._pickup_context = None
@@ -1054,7 +1066,7 @@ class BuildPipeline:
         from legobuilder.config import grip_check_roll as get_grip_check_roll
 
         self.logger.info(
-            "Connected blocks detected, dropping in pile"
+            "Connection check failed, dropping block in pile"
         )
 
         drop_xy = self._find_pile_drop_xy(PILE_CENTER[:2].copy())

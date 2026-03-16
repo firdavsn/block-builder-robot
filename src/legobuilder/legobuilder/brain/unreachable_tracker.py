@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy as np
+
 
 @dataclass
 class BlockStatus:
@@ -36,6 +38,8 @@ class UnreachableTracker:
     def update(
         self,
         current_unreachable: dict[tuple[int, int, int], str],
+        block_grid: np.ndarray | None = None,
+        placed_grid: np.ndarray | None = None,
     ) -> None:
         """Update tracker with fresh reachability results.
 
@@ -43,12 +47,28 @@ class UnreachableTracker:
         entries deleted (counter reset). Permanently ignored blocks
         are never deleted.
 
+        Correctly placed blocks (desired != 0 and actual == desired)
+        are excluded — they need no intervention even if geometrically
+        unreachable.
+
         Parameters
         ----------
         current_unreachable
             Mapping of (row, col, layer) to reason string for all
             currently unreachable cells from the latest scan.
+        block_grid
+            Design grid (desired block colors). If provided with
+            placed_grid, used to filter out correctly placed blocks.
+        placed_grid
+            Detected grid (actual block colors).
         """
+        if block_grid is not None and placed_grid is not None:
+            current_unreachable = {
+                cell: reason
+                for cell, reason in current_unreachable.items()
+                if not (block_grid[cell] != 0 and placed_grid[cell] == block_grid[cell])
+            }
+
         # Blocks that were tracked but are now reachable -> delete
         previously_tracked = set(self._blocks.keys())
         now_reachable = previously_tracked - set(current_unreachable.keys()) - self._ignored
@@ -63,7 +83,7 @@ class UnreachableTracker:
                 self._blocks[cell].reason = reason
             else:
                 self._blocks[cell] = BlockStatus(reason=reason)
-
+                
     def record_nod_attempt(self, cell: tuple[int, int, int]) -> None:
         """Record a nod gesture attempt for a block.
 

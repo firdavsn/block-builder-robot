@@ -20,7 +20,7 @@ from legobuilder.config import (
     Q_SCAN, Q_CHOMP, DURATION, BLOCK_SIZE, BASE_MOTOR_POS,
     IDLE_CHOMP_BURST_COUNT, IDLE_CHOMP_DURATION,
     IDLE_CHOMP_PAUSE, IDLE_CHOMP_CLOSED_RAD,
-    GRIPPER_JOINT_INDEX, GRIPPER_MOTOR_OPEN_RAD,
+    GRIPPER_JOINT_INDEX, GRIPPER_MOTOR_OPEN_RAD, GRIPPER_MOTOR_CLOSED_RAD
 )
 from legobuilder_interfaces.msg import TrajectoryCommandMsg
 
@@ -256,13 +256,14 @@ class GestureManager:
         """
         row, col, layer = cell
         world_pos = self._structure.get_world_position(row, col, layer)
-        # Base angle: atan2 of vector from base motor to block
-        base_angle = atan2(
-            world_pos[1] - BASE_MOTOR_POS[1],
-            world_pos[0] - BASE_MOTOR_POS[0],
-        )
+        # Base angle: account for 180° yaw flip in L-bracket fixed joint
+        dx = world_pos[0] - BASE_MOTOR_POS[0]
+        dy = world_pos[1] - BASE_MOTOR_POS[1]
+        base_angle = atan2(-dx, dy)
         q = Q_SCAN.copy()
         q[0] = base_angle  # rotate base to face block
+        q[1] -= 0.2  # have shoulder point toward table a bit
+        q[2] += 0.3  # Have elbow slightly bent down
         q[GRIPPER_JOINT_INDEX] = GRIPPER_MOTOR_OPEN_RAD  # will close in trajectory
         return q
 
@@ -300,8 +301,8 @@ class GestureManager:
         from the base hover position. Gripper stays closed throughout.
         """
         WRIST_TILT_INDEX = 3
-        TILT_DELTA = 0.45  # ~25-26 degrees
-        NOD_DURATION = 0.35  # seconds per half-cycle
+        TILT_DELTA = 0.3  # ~25-26 degrees
+        NOD_DURATION = 0.8  # seconds per half-cycle
 
         states = []
         base_tilt = hover_q[WRIST_TILT_INDEX]
@@ -309,13 +310,13 @@ class GestureManager:
             q_up = hover_q.copy()
             q_up[WRIST_TILT_INDEX] = base_tilt + TILT_DELTA
             states.append(TrajectoryState(
-                final_state=ManipulatorState(q=q_up, gripper_open=False),
+                final_state=ManipulatorState(q=q_up),
                 min_duration=NOD_DURATION,
             ))
             q_down = hover_q.copy()
             q_down[WRIST_TILT_INDEX] = base_tilt - TILT_DELTA
             states.append(TrajectoryState(
-                final_state=ManipulatorState(q=q_down, gripper_open=False),
+                final_state=ManipulatorState(q=q_down),
                 min_duration=NOD_DURATION,
             ))
         return states

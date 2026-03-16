@@ -169,7 +169,7 @@ _DASHBOARD_HTML = """\
   .unknown { background: #8b949e; }
   .grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 2fr 2fr 1fr;
     gap: 12px;
     margin-bottom: 16px;
   }
@@ -183,6 +183,7 @@ _DASHBOARD_HTML = """\
     margin-bottom: 8px;
   }
   .card.full { grid-column: 1 / -1; }
+  .card.top-row { grid-column: auto; }
   .phase-badge {
     display: inline-block; padding: 2px 8px; border-radius: 4px;
     font-weight: bold; font-size: 0.85rem;
@@ -222,18 +223,6 @@ _DASHBOARD_HTML = """\
   .structure-stats {
     margin-top: 8px; font-size: 0.8rem; color: #8C8272;
   }
-  .grid.has-unreachable {
-    grid-template-columns: 2fr 2fr 1fr;
-  }
-  .grid.has-unreachable .card.full {
-    grid-column: auto;
-  }
-  #unreachable-card {
-    display: none;
-  }
-  #unreachable-card.visible {
-    display: block;
-  }
   #unreachable-canvas {
     width: 100%; height: 350px;
     border-radius: 4px;
@@ -241,12 +230,6 @@ _DASHBOARD_HTML = """\
     background: #F5F0E8;
   }
   #unreachable-canvas:active { cursor: grabbing; }
-  #unreachable-panel {
-    display: none;
-  }
-  #unreachable-panel.visible {
-    display: block;
-  }
   #unreachable-list {
     font-size: 0.8rem;
     line-height: 1.8;
@@ -271,7 +254,7 @@ _DASHBOARD_HTML = """\
 </div>
 
 <div class="grid">
-  <div class="card full">
+  <div class="card top-row">
     <h2>Block Structure</h2>
     <canvas id="three-canvas"></canvas>
     <div class="structure-stats">
@@ -286,7 +269,9 @@ _DASHBOARD_HTML = """\
 
   <div id="unreachable-panel" class="card">
     <h2>Block Details</h2>
-    <div id="unreachable-list"></div>
+    <div id="unreachable-list">
+      <div style="color:#8C8272;font-size:0.8rem;">No unreachable blocks</div>
+    </div>
   </div>
 
   <div class="card full">
@@ -448,6 +433,67 @@ scene.add(placedGroup);
 
 const boxGeo = new THREE.BoxGeometry(0.9, 0.9, 0.9);
 const edgeGeo = new THREE.EdgesGeometry(boxGeo);
+const MAX_GRID_ROWS = 6;
+const MAX_GRID_COLS = 6;
+
+function makeTextSprite(text) {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#8C8272';
+  ctx.font = 'bold 48px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 32, 32);
+  const tex = new THREE.CanvasTexture(c);
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(0.5, 0.5, 1);
+  return sprite;
+}
+
+function addRefGrid(targetScene, rows, cols) {
+  // Remove old grid + labels
+  const oldGrid = targetScene.getObjectByName('ref-grid');
+  if (oldGrid) targetScene.remove(oldGrid);
+  const oldLabels = targetScene.getObjectByName('ref-labels');
+  if (oldLabels) targetScene.remove(oldLabels);
+
+  const gridY = 0.5;
+  const pts = [];
+  // Vertical lines (along Z) at each col boundary (negated X axis)
+  for (let c = 0; c <= cols; c++) {
+    const x = -c + 0.5;
+    pts.push(x, gridY, -0.5,  x, gridY, rows - 0.5);
+  }
+  // Horizontal lines (along X) at each row boundary
+  for (let r = -0.5; r <= rows - 0.5; r += 1) {
+    pts.push(0.5, gridY, r,  -(cols - 0.5), gridY, r);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const grid = new THREE.LineSegments(geo,
+    new THREE.LineBasicMaterial({ color: 0xBBB0A0 }));
+  grid.name = 'ref-grid';
+  targetScene.add(grid);
+
+  // Labels outside the grid like axis ticks
+  const labels = new THREE.Group();
+  labels.name = 'ref-labels';
+  // Col labels along negated X, outside at near Z edge
+  for (let c = 0; c < cols; c++) {
+    const s = makeTextSprite(String(c));
+    s.position.set(-c, gridY, -1.0);
+    labels.add(s);
+  }
+  // Row labels along Z, outside at positive X edge (right side = col 0 side)
+  for (let r = 0; r < rows; r++) {
+    const s = makeTextSprite(String(r));
+    s.position.set(1.0, gridY, r);
+    labels.add(s);
+  }
+  targetScene.add(labels);
+}
 
 function buildScene(block_grid, placed_grid) {
   blockGrid = block_grid;
@@ -462,7 +508,7 @@ function buildScene(block_grid, placed_grid) {
   const layers = block_grid[0][0].length;
 
   // Center the structure
-  orbitCenter.set(cols / 2, layers / 2, rows / 2);
+  orbitCenter.set(-cols / 2 + 0.5, layers / 2, rows / 2);
 
   let totalBlocks = 0;
   let placedCount = 0;
@@ -474,17 +520,17 @@ function buildScene(block_grid, placed_grid) {
         if (val === 0) continue;
         totalBlocks++;
 
-        const color = BLOCK_COLORS[val] || 0xcccccc;
         const pVal = placed_grid[r][c][l];
 
         if (pVal !== 0) {
-          // Placed: solid cube
+          // Placed: solid cube — show actual placed color
           placedCount++;
+          const pColor = BLOCK_COLORS[pVal] || 0xcccccc;
           const mat = new THREE.MeshLambertMaterial({
-            color: color, transparent: true, opacity: 0.9
+            color: pColor, transparent: true, opacity: 0.9
           });
           const mesh = new THREE.Mesh(boxGeo, mat);
-          mesh.position.set(c, l, r);
+          mesh.position.set(-c, l, r);
           placedGroup.add(mesh);
 
           // Dark edge outline
@@ -493,16 +539,18 @@ function buildScene(block_grid, placed_grid) {
           line.position.copy(mesh.position);
           placedGroup.add(line);
         } else {
-          // Target (unplaced): wireframe
+          // Target (unplaced): wireframe — show desired color
+          const tColor = BLOCK_COLORS[val] || 0xcccccc;
           const line = new THREE.LineSegments(edgeGeo,
-            new THREE.LineBasicMaterial({ color: color, transparent: true, opacity: 0.3 }));
-          line.position.set(c, l, r);
+            new THREE.LineBasicMaterial({ color: tColor, transparent: true, opacity: 0.3 }));
+          line.position.set(-c, l, r);
           targetGroup.add(line);
         }
       }
     }
   }
 
+  addRefGrid(scene, MAX_GRID_ROWS, MAX_GRID_COLS);
   updateCamera();
   document.getElementById('struct-info').textContent =
     placedCount + ' / ' + totalBlocks + ' blocks placed (' +
@@ -621,7 +669,7 @@ function updateUnreachableView(blocks) {
         uOrbitCenter.copy(orbitCenter);
     } else {
         let sx = 0, sy = 0, sz = 0;
-        blocks.forEach(b => { sx += b.grid_cell.col; sy += b.grid_cell.layer; sz += b.grid_cell.row; });
+        blocks.forEach(b => { sx += -b.grid_cell.col; sy += b.grid_cell.layer; sz += b.grid_cell.row; });
         uOrbitCenter.set(sx / blocks.length, sy / blocks.length, sz / blocks.length);
     }
     uUpdateCamera();
@@ -630,7 +678,7 @@ function updateUnreachableView(blocks) {
         const color = UNREACHABLE_COLORS[b.reason] || 0x888888;
         const mat = new THREE.MeshLambertMaterial({ color: color, transparent: true, opacity: 0.9 });
         const mesh = new THREE.Mesh(boxGeo, mat);
-        mesh.position.set(b.grid_cell.col, b.grid_cell.layer, b.grid_cell.row);
+        mesh.position.set(-b.grid_cell.col, b.grid_cell.layer, b.grid_cell.row);
         uGroup.add(mesh);
 
         const line = new THREE.LineSegments(edgeGeo,
@@ -638,6 +686,11 @@ function updateUnreachableView(blocks) {
         line.position.copy(mesh.position);
         uGroup.add(line);
     });
+
+    // Add reference grid using structure dimensions if available
+    if (blockGrid) {
+        addRefGrid(uScene, MAX_GRID_ROWS, MAX_GRID_COLS);
+    }
 }
 
 function updateUnreachablePanel(blocks) {
@@ -656,24 +709,9 @@ function updateUnreachablePanel(blocks) {
 }
 
 function showUnreachable(hasBlocks) {
-    const grid = document.querySelector('.grid');
-    const card = document.getElementById('unreachable-card');
-    const panel = document.getElementById('unreachable-panel');
-    if (hasBlocks) {
-        grid.classList.add('has-unreachable');
-        card.classList.add('visible');
-        panel.classList.add('visible');
-        // Resize the unreachable renderer now that canvas is visible
-        const rect = uCanvas.getBoundingClientRect();
-        if (rect.width > 0) {
-            uRenderer.setSize(rect.width, rect.height, false);
-            uCamera.aspect = rect.width / rect.height;
-            uCamera.updateProjectionMatrix();
-        }
-    } else {
-        grid.classList.remove('has-unreachable');
-        card.classList.remove('visible');
-        panel.classList.remove('visible');
+    if (!hasBlocks) {
+        document.getElementById('unreachable-list').innerHTML =
+            '<div style="color:#8C8272;font-size:0.8rem;">No unreachable misplaced blocks</div>';
     }
 }
 

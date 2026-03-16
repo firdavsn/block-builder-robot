@@ -146,7 +146,7 @@ class PrecomputeManager:
             f" at ({next_obj.center_xyz[0]:.3f},"
             f" {next_obj.center_xyz[1]:.3f})"
         )
-
+        
         result = self.structure.plan_grasp(
             detected_objects=self.pending_objects,
             target_cell=self.target_cell,

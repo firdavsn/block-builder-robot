@@ -111,14 +111,18 @@ def map_unassigned_to_grid(
     unassigned: list,
     structure,
 ) -> set[tuple[int, int, int]]:
-    """Map unassigned detected blocks to their nearest grid cells.
+    """Map unassigned detected blocks to their actual grid cells.
+
+    Uses the inverse world-to-grid transform so that misplaced blocks
+    are mapped to the cell they physically occupy, even if that cell
+    has no target block in block_grid.
 
     Parameters
     ----------
     unassigned : list of Object
         Detected objects not assigned to any grid cell.
     structure : BlockStructure
-        Provides block_grid and get_world_position for matching.
+        Provides world_to_grid and get_world_position for matching.
 
     Returns
     -------
@@ -126,24 +130,22 @@ def map_unassigned_to_grid(
         Grid cells occupied by unassigned blocks.
     """
     occupied = set()
-    block_grid = structure.block_grid
-    candidates = np.argwhere(block_grid != 0)
+    grid_shape = structure.block_grid.shape
 
     for obj in unassigned:
         if not obj.obj_type.is_block():
             continue
-        best_cell = None
-        best_dist = float('inf')
         ox, oy, oz = obj.center_xyz
-        for idx in candidates:
-            r, c, lyr = int(idx[0]), int(idx[1]), int(idx[2])
-            wp = structure.get_world_position(r, c, lyr)
-            dist = ((ox - wp[0])**2 + (oy - wp[1])**2 + (oz - wp[2])**2) ** 0.5
-            if dist < best_dist:
-                best_dist = dist
-                best_cell = (r, c, lyr)
-        if best_cell is not None and best_dist < BLOCK_SIZE:
-            occupied.add(best_cell)
+        r, c, lyr = structure.world_to_grid(ox, oy, oz)
+        # Must be within grid bounds
+        if not (0 <= r < grid_shape[0] and 0 <= c < grid_shape[1]
+                and 0 <= lyr < grid_shape[2]):
+            continue
+        # Sanity check: detected position must be close to cell center
+        wp = structure.get_world_position(r, c, lyr)
+        dist = ((ox - wp[0])**2 + (oy - wp[1])**2 + (oz - wp[2])**2) ** 0.5
+        if dist < BLOCK_SIZE:
+            occupied.add((r, c, lyr))
     return occupied
 
 
@@ -197,6 +199,45 @@ def get_unreachable_cells(
 
         if not any_axis_clear:
             # Determine reason by checking each axis independently
+            a_grip = is_axis_grippable(
+                placed_grid, r, c, lyr, AXIS_A_FACE_OFFSETS, occupied_neighbors
+            )
+            b_grip = is_axis_grippable(
+                placed_grid, r, c, lyr, AXIS_B_FACE_OFFSETS, occupied_neighbors
+            )
+            a_oh = has_overhang_on_axis(
+                placed_grid, r, c, lyr, AXIS_A_FOOTPRINT_OFFSETS
+            )
+            b_oh = has_overhang_on_axis(
+                placed_grid, r, c, lyr, AXIS_B_FOOTPRINT_OFFSETS
+            )
+
+            grip_blocked = not a_grip and not b_grip
+            oh_blocked = a_oh or b_oh
+
+            if grip_blocked and oh_blocked:
+                reason = 'both'
+            elif grip_blocked:
+                reason = 'ungrippable'
+            else:
+                reason = 'overhang'
+            unreachable[(r, c, lyr)] = reason
+
+    # Also check unassigned block positions for grippability
+    for (r, c, lyr) in occupied_neighbors:
+        any_axis_clear = False
+        for _axis_name, face_offsets, footprint_offsets in GRIP_AXES:
+            grippable = is_axis_grippable(
+                placed_grid, r, c, lyr, face_offsets, occupied_neighbors
+            )
+            overhang = has_overhang_on_axis(
+                placed_grid, r, c, lyr, footprint_offsets
+            )
+            if grippable and not overhang:
+                any_axis_clear = True
+                break
+
+        if not any_axis_clear:
             a_grip = is_axis_grippable(
                 placed_grid, r, c, lyr, AXIS_A_FACE_OFFSETS, occupied_neighbors
             )

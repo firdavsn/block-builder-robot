@@ -378,6 +378,24 @@ class BlockStructure:
             self.origin[2] + (layer - 1) * size + (size / 2),
         ])
 
+    def world_to_grid(
+        self, x: float, y: float, z: float,
+    ) -> tuple[int, int, int]:
+        """Convert world XYZ to nearest grid (row, col, layer).
+
+        Inverse of :meth:`get_world_position`.
+        """
+        size = BLOCK_SIZE
+        c, s = np.cos(self.roll), np.sin(self.roll)
+        # Undo rotation: transpose of [c, -s; s, c]
+        rx, ry = x - self.origin[0], y - self.origin[1]
+        local_x = c * rx + s * ry
+        local_y = -s * rx + c * ry
+        col = round((local_x - size / 2) / size)
+        row = round((local_y - size / 2) / size)
+        layer = round((z - self.origin[2] - size / 2) / size) + 1
+        return row, col, layer
+
     def confirm_block_placed(self):
         """Mark the next queued block as physically placed.
 
@@ -873,13 +891,14 @@ class BlockStructure:
             min_dist = min(
                 np.linalg.norm(fc - ofc) for ofc in other_face_centers
             )
+            # self.logger.info(f"fc={fc}, min_dist={min_dist}")
             face_min_dists.append(min_dist)
 
         worst_face_idx = int(np.argmin(face_min_dists))
-
+        
         # Indices 0,1 correspond to the faces the gripper jaws grip
         # at base_roll.  When they are obstructed, rotate by pi/2.
-        if worst_face_idx in (0, 1):
+        if worst_face_idx in (2, 3):
             return wrap_roll(base_roll + pi / 2)
         return base_roll
 
@@ -940,6 +959,7 @@ class BlockStructure:
                 np.linalg.norm(obj.center_xyz[:2] - BASE_MOTOR_POS[:2]),
             ),
         )
+        self.logger.info(f'len(sorted_objects) in plan_grasp: {len(sorted_objects)}')
         for detected_obj in sorted_objects:
             if detected_obj.obj_type == target_block:
                 num_connected_faces = len(detected_obj.face_conns_xyzs)
@@ -1238,7 +1258,7 @@ class BlockStructure:
                 f"Block at ({row}, {col}, {layer}) has multiple mating faces, "
                 f"adding extra height to placement to reduce risk of collision"
             )
-            p_place[2] += 2*PICK_Z - BLOCK_SIZE # Raise place position 
+            p_place[2] += BLOCK_SIZE / 2  # Drop from half a block height
 
         place_o = np.array([PICK_TILT, placement_roll])
         approach_vec = self.compute_approach_vector(row, col, layer)
