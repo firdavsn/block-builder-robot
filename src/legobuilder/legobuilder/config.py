@@ -404,7 +404,7 @@ MAX_PLACEMENT_VERIFY_RETRIES = 2
 MAX_VERIFY_GRIP_RETRIES = 2             # max recovery grasp retries on grip failure
 VERIFY_MOVE_DURATION = 2.0              # seconds for verification movements
 ORBIT_SCAN_POSITIONS = 3
-ORBIT_SCAN_RADIUS = 0.05             # m lateral offset from target
+ORBIT_SCAN_RADIUS = 0.03             # m lateral offset from target
 ORBIT_SCAN_HEIGHT = 0.50              # m above target for orbit viewpoints
 ORBIT_SCAN_DWELL_TIME = 1.0            # seconds at each orbit position
 VERIFY_SCAN_TILT = -3 * pi / 4         # tilt that makes EE camera face straight down
@@ -419,7 +419,7 @@ PUBLISH_DETECTOR_IMAGES = True
 PUBLISH_DETECTOR_POINTCLOUDS = True
 LOW_COMPUTE_MODE = False
 
-PILE_X_MIN = 0.76  # blocks with center x > this are in the pickup pile
+PILE_X_MIN = 0.65  # blocks with center x > this are in the pickup pile
 PILE_CENTER = np.array([1.03, 0.46, 0.0])  # reference point for pile drop and connection detection
 MAX_PENDING_OBJECTS = 1
 QUEUE_MOVEMENT_THRESHOLD = 0.06  # meters — matches DBSCAN eps

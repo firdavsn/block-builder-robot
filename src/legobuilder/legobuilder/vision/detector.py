@@ -365,6 +365,16 @@ class DetectorNode(Node):
 
     # ── 3D World Mapping Callbacks ────────────────────────────────
 
+    @staticmethod
+    def _point_in_quad(p, quad):
+        """Check if point p is inside a convex quadrilateral (CCW vertices)."""
+        for i in range(4):
+            edge = quad[(i + 1) % 4] - quad[i]
+            to_point = np.array(p) - quad[i]
+            if edge[0] * to_point[1] - edge[1] * to_point[0] < 0:
+                return False
+        return True
+
     def process_worldmap_contours(self):
         """Run worldmap contour detection and publish results."""
         if not self.world_map.has_data:
@@ -376,6 +386,19 @@ class DetectorNode(Node):
         # detected_corners = self.detect_base_grid_from_corner(self.world_map)
         level_results = self.detector.perceive_from_worldmap(self.world_map)
         self._apply_grid_correction(detected_corners, level_results)
+
+        # Filter base grid false positives from level 0
+        if detected_corners is not None:
+            grid_quad = detected_corners[[0, 1, 3, 2]]  # bl,br,tr,tl (CCW)
+            filtered_results = []
+            for level, contour_infos in level_results:
+                if level == 0:
+                    contour_infos = [
+                        c for c in contour_infos
+                        if not self._point_in_quad(c.center_xy, grid_quad)
+                    ]
+                filtered_results.append((level, contour_infos))
+            level_results = filtered_results
 
         all_contour_infos = []
         for _level, contour_infos in level_results:

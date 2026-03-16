@@ -424,7 +424,7 @@ class Detector:
         try:
             self.mapper = voxel_mapper
 
-            for level in range(1, WORLDMAP_CONTOUR_MAX_LEVELS + 1):
+            for level in range(0, WORLDMAP_CONTOUR_MAX_LEVELS + 1):
                 z_level = level * BLOCK_SIZE + (+BLOCK_SIZE if GRID_PLACEMENT else 0) # need to apply offset since voxel_store.integrate() calibrates for table height (which in this case is the foundation grid height)
                 z_min = z_level - BLOCK_SIZE / 2 if level > 1 else z_level - BLOCK_SIZE / 4
                 z_max = z_level + BLOCK_SIZE / 2
