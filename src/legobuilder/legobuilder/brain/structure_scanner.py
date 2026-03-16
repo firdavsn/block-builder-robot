@@ -19,6 +19,7 @@ from legobuilder.kinematics.trajectory import TrajectoryState
 from legobuilder.kinematics.block_manipulator import ManipulatorState
 
 from legobuilder.brain.block_structure import BlockStructure, is_point_reachable
+from legobuilder.brain.reachability import get_unreachable_cells
 from legobuilder.brain.rebuild_state import rebuild_placed_grid
 from legobuilder.brain.next_target_block import next_target_block
 from legobuilder.schemas import Object, ObjectType
@@ -103,6 +104,7 @@ class StructureScanner:
         structure: BlockStructure,
         logger,
         post_event_fn=None,
+        unreachable_tracker=None,
     ):
         self._send_ik_request = send_ik_request_fn
         self._publish_trajectory = publish_trajectory_fn
@@ -114,6 +116,7 @@ class StructureScanner:
         self.structure = structure
         self.logger = logger
         self._post_event = post_event_fn or (lambda e: None)
+        self._unreachable_tracker = unreachable_tracker
 
         self._state: str = self.IDLE
         self._skip_orbit: bool = False
@@ -463,10 +466,27 @@ class StructureScanner:
             [det.obj_type for det in unassigned] if unassigned else None
         )
 
+        # Reachability analysis: detect unreachable cells and exclude them
+        current_unreachable = get_unreachable_cells(
+            placed_grid, unassigned, self.structure,
+        )
+        if self._unreachable_tracker is not None:
+            self._unreachable_tracker.update(current_unreachable)
+            skip_cells = (
+                set(current_unreachable.keys())
+                | self._unreachable_tracker.ignored_cells
+            )
+        else:
+            skip_cells = (
+                set(current_unreachable.keys())
+                if current_unreachable else None
+            )
+
         target_cell, block_type, is_mistake = next_target_block(
             self.structure.block_grid,
             placed_grid,
             unassigned_types=unassigned_types,
+            skip_cells=skip_cells,
         )
 
         result = ScanResult(

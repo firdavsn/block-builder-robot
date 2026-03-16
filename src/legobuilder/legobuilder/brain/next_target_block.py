@@ -129,6 +129,7 @@ def next_target_block(
     placed_grid: np.ndarray,
     unassigned_types: list[ObjectType] | None = None,
     available_blocks: list[ObjectType] | None = None,
+    skip_cells: set | None = None,
 ) -> tuple[tuple[int, int, int] | None, ObjectType | None, bool]:
     """Return (grid_index, block_type, is_mistake) for the next block action.
 
@@ -147,6 +148,10 @@ def next_target_block(
         Prioritized over *available_blocks*.
     available_blocks : list[ObjectType] or None
         Block types available in the pile. ``None`` means all types available.
+    skip_cells : set or None
+        Set of (row, col, layer) tuples to exclude from target selection.
+        Cells in this set are treated as unavailable (e.g. unreachable).
+        None means no cells are skipped.
 
     Returns
     -------
@@ -186,6 +191,16 @@ def next_target_block(
     if all_unfilled.size == 0:
         return None, None, False
 
+    # Filter out skipped cells (e.g. unreachable) from unfilled candidates
+    if skip_cells:
+        keep_mask = np.array([
+            (int(c[0]), int(c[1]), int(c[2])) not in skip_cells
+            for c in all_unfilled
+        ])
+        all_unfilled = all_unfilled[keep_mask]
+        if all_unfilled.size == 0:
+            return None, None, False
+
     placeable_mask = np.array([
         _is_placeable(block_grid, placed_grid, c[0], c[1], c[2])
         for c in all_unfilled
@@ -203,6 +218,8 @@ def next_target_block(
             cv, block_grid, placed_grid, unassigned_types, available_blocks,
         )
         if cell is not None and cell[2] == global_target_layer:
+            if skip_cells and cell in skip_cells:
+                continue
             candidates.append((cell, obj_type))
 
     if not candidates:

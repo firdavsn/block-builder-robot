@@ -76,6 +76,7 @@ from legobuilder.brain.build_pipeline import BuildPipeline
 from legobuilder.brain.recovery import RecoveryHandler
 from legobuilder.brain.precompute import PrecomputeManager
 from legobuilder.brain.structure_scanner import StructureScanner
+from legobuilder.brain.unreachable_tracker import UnreachableTracker
 from legobuilder.brain.calibration import Calibrator
 from legobuilder.brain import ros_bridge
 from legobuilder.brain.dashboard_client import create_post_event_fn
@@ -227,6 +228,9 @@ class BrainNode(Node):
             enable_precompute=ENABLE_IK_PRECOMPUTE,
         )
 
+        # ── Unreachable tracker ───────────────────────────────────────────
+        self._unreachable_tracker = UnreachableTracker()
+
         # ── Structure scanner ───────────────────────────────────────────
         self.structure_scanner = None
         if PLACEMENT_VERIFICATION and structure is not None:
@@ -240,6 +244,7 @@ class BrainNode(Node):
                 structure=structure,
                 logger=self.logger,
                 post_event_fn=self._post_event,
+                unreachable_tracker=self._unreachable_tracker,
             )
 
         # ── Node online status ────────────────────────────────────────
