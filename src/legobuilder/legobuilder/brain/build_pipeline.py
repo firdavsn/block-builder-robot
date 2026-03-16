@@ -16,6 +16,7 @@ from legobuilder.kinematics.block_manipulator import ManipulatorState
 from legobuilder.brain.block_structure import (
     BlockStructure, is_point_reachable, _make_virtual_object,
 )
+from legobuilder.brain.gestures import GestureManager
 from legobuilder.brain.ros_bridge import apply_ik_solutions
 from legobuilder.schemas import ObjectType, Object, Color
 
@@ -34,15 +35,7 @@ from legobuilder.config import (
     GRIP_CONNECTION_DETECTION,
     CONNECTION_DETECTION_TIMEOUT,
     CONNECTION_DROP_HEIGHT,
-    IDLE_CHOMP,
-    IDLE_CHOMP_BURST_COUNT,
-    IDLE_CHOMP_DURATION,
-    IDLE_CHOMP_PAUSE,
     IDLE_CHOMP_INITIAL_DELAY,
-    IDLE_CHOMP_CLOSED_RAD,
-    IDLE_SCAN_INTERVAL,
-    GRIPPER_JOINT_INDEX,
-    GRIPPER_MOTOR_OPEN_RAD,
     Q_CONNECTION_CHECK,
     PICK_TILT,
     BLOCK_SIZE,
@@ -147,6 +140,16 @@ class BuildPipeline:
         self._scanner = scanner
         self._post_event = post_event_fn or (lambda e: None)
 
+        self._gesture_manager = GestureManager(
+            publish_trajectory_fn=publish_trajectory_fn,
+            create_timer_fn=create_timer_fn,
+            destroy_timer_fn=destroy_timer_fn,
+            get_t_fn=get_t_fn,
+            scanner=scanner,
+            logger=logger,
+            scan_result_callback=self._on_idle_scan_result_from_gesture,
+        )
+
         self.executing_trajectory: bool = False
         self.occlusion_footprint: list[tuple[float, float, float]] = []
         self._validation_grace_until: float = 0.0
@@ -176,10 +179,6 @@ class BuildPipeline:
         self._connection_detection_timer = None
 
         self._idle_since: float | None = None
-        self._idle_chomp_timer = None
-        self._idle_chomp_active: bool = False
-        self._idle_scan_timer = None
-        self._idle_scan_active: bool = False
 
     # ── Dashboard events ─────────────────────────────────────────────
 
@@ -205,17 +204,13 @@ class BuildPipeline:
     # ── Idle chomp animation ──────────────────────────────────────────
 
     def _mark_idle(self) -> None:
-        """Track idle state; start chomp and/or scan after initial delay."""
+        """Track idle state; start gesture cycle after initial delay."""
         if self._idle_since is None:
             self._idle_since = self._get_t()
             return
-
         elapsed = self._get_t() - self._idle_since
         if elapsed >= IDLE_CHOMP_INITIAL_DELAY:
-            if IDLE_CHOMP and self._idle_chomp_timer is None:
-                self._start_idle_chomp()
-            if self._idle_scan_timer is None:
-                self._start_idle_scan()
+            self._gesture_manager.start_idle()
 
     def _needed_type_in_pile(self, detected_pile: list) -> bool:
         """Check if the next needed block type is reachable in the pile."""
@@ -236,127 +231,12 @@ class BuildPipeline:
             for obj in detected_pile
         )
 
-    def _cancel_idle_chomp(self) -> None:
-        """Stop the idle chomp animation and idle scanning if active."""
-        self._idle_since = None
-        self._idle_chomp_active = False
-        if self._idle_chomp_timer is not None:
-            self._destroy_timer(self._idle_chomp_timer)
-            self._idle_chomp_timer = None
-        self._cancel_idle_scan()
-
-    def _start_idle_chomp(self) -> None:
-        """Go to Q_SCAN and start the repeating chomp timer."""
-        self.logger.info(f"_start_idle_chomp")
-        ready_state = ManipulatorState(q=Q_SCAN.copy())
-        states = [
-            TrajectoryState(final_state=ready_state, min_duration=DURATION)
-        ]
-        for _ in range(IDLE_CHOMP_BURST_COUNT):
-            q_closed = Q_SCAN.copy()
-            q_closed[GRIPPER_JOINT_INDEX] = IDLE_CHOMP_CLOSED_RAD
-            states.append(TrajectoryState(
-                final_state=ManipulatorState(q=q_closed, gripper_open=False),
-                min_duration=IDLE_CHOMP_DURATION,
-            ))
-            q_open = Q_SCAN.copy()
-            q_open[GRIPPER_JOINT_INDEX] = GRIPPER_MOTOR_OPEN_RAD
-            states.append(TrajectoryState(
-                final_state=ManipulatorState(q=q_open, gripper_open=True),
-                min_duration=IDLE_CHOMP_DURATION,
-            ))
-        self._publish_trajectory(
-            states,
-            TrajectoryCommandMsg.COMMAND_REPLACE,
-        )
-        self._idle_chomp_active = True
-
-        # First timer accounts for the DURATION move-to-ready.
-        # Subsequent bursts use a shorter steady-state period.
-        initial_delay = (
-            DURATION
-            + IDLE_CHOMP_BURST_COUNT * 2 * IDLE_CHOMP_DURATION
-            + IDLE_CHOMP_PAUSE
-        )
-        self._idle_chomp_timer = self._create_timer(
-            initial_delay, self._on_first_chomp_timer,
-        )
-
-    def _on_first_chomp_timer(self) -> None:
-        """Handle first timer fire: publish burst, switch to steady-state."""
-        if not self._idle_chomp_active:
-            return
-        if self._idle_chomp_timer is not None:
-            self._destroy_timer(self._idle_chomp_timer)
-            self._idle_chomp_timer = None
-        self._publish_chomp_burst_inner()
-        burst_period = (
-            IDLE_CHOMP_BURST_COUNT * 2 * IDLE_CHOMP_DURATION
-            + IDLE_CHOMP_PAUSE
-        )
-        self._idle_chomp_timer = self._create_timer(
-            burst_period, self._publish_chomp_burst,
-        )
-
-    def _publish_chomp_burst(self) -> None:
-        """Publish one burst of open/close gripper states at Q_SCAN."""
-        if not self._idle_chomp_active:
-            return
-        self._publish_chomp_burst_inner()
-
-    def _publish_chomp_burst_inner(self) -> None:
-        """Build and publish one burst of open/close states."""
-        states = []
-        for _ in range(IDLE_CHOMP_BURST_COUNT):
-            q_closed = Q_SCAN.copy()
-            q_closed[GRIPPER_JOINT_INDEX] = IDLE_CHOMP_CLOSED_RAD
-            states.append(TrajectoryState(
-                final_state=ManipulatorState(q=q_closed, gripper_open=False),
-                min_duration=IDLE_CHOMP_DURATION,
-            ))
-            q_open = Q_SCAN.copy()
-            q_open[GRIPPER_JOINT_INDEX] = GRIPPER_MOTOR_OPEN_RAD
-            states.append(TrajectoryState(
-                final_state=ManipulatorState(q=q_open, gripper_open=True),
-                min_duration=IDLE_CHOMP_DURATION,
-            ))
-        self._publish_trajectory(states, TrajectoryCommandMsg.COMMAND_REPLACE)
-
-    # ── Idle structure scanning ──────────────────────────────────────
-
-    def _start_idle_scan(self) -> None:
-        """Begin periodic structure scans while idle at Q_SCAN."""
-        if self._scanner is None or self._idle_scan_active:
-            return
-        self._idle_scan_active = True
-        self._idle_scan_timer = self._create_timer(
-            IDLE_SCAN_INTERVAL, self._idle_scan_tick,
-        )
-        self.logger.info("Idle scan started")
-
-    def _idle_scan_tick(self) -> None:
-        """Fire one idle scan if conditions are met."""
-        if not self._idle_scan_active:
-            return
-        if self._build_phase is not None:
-            return
-        if self.executing_trajectory:
-            return
-        if self._scanner.is_active:
-            return
-        self._build_phase = 'scan'
-        self._emit_phase('scan', detail='idle_scan')
-        self._scanner.start_scan(
-            on_result=self._on_idle_scan_result,
-            skip_orbit=True,
-        )
-
-    def _on_idle_scan_result(self, result) -> None:
-        """Handle idle scan result — update target state and pick unassigned.
+    def _on_idle_scan_result_from_gesture(self, result) -> None:
+        """Handle idle scan result relayed from GestureManager.
 
         Updates placed_grid and target info.  If an unassigned block of
-        the needed type is found, cancels idle state and triggers pickup.
-        Otherwise the arm stays at Q_SCAN and waits for pile detection.
+        the needed type is found, stops idle gestures and triggers pickup.
+        Otherwise the arm continues the idle scan-chomp cycle.
         """
         self.structure.placed_grid = result.placed_grid
         self._emit('structure_update', {
@@ -378,8 +258,8 @@ class BuildPipeline:
                 f"Idle scan: mistake detected: {result.block_type} at "
                 f"{result.target_cell} — initiating removal"
             )
-            self._cancel_idle_chomp()
-            self._cancel_idle_scan()
+            self._gesture_manager.stop_idle()
+            self._idle_since = None
             self._start_mistake_removal(result.target_cell, result.block_type)
             return
 
@@ -406,16 +286,10 @@ class BuildPipeline:
             self.logger.info(
                 f"Idle scan: picking unassigned {matching_unassigned.obj_type.name}"
             )
-            self._cancel_idle_chomp()
+            self._gesture_manager.stop_idle()
+            self._idle_since = None
             self._precompute_manager.pending_objects = [matching_unassigned]
             self.process_next_object()
-
-    def _cancel_idle_scan(self) -> None:
-        """Stop periodic idle scanning."""
-        self._idle_scan_active = False
-        if self._idle_scan_timer is not None:
-            self._destroy_timer(self._idle_scan_timer)
-            self._idle_scan_timer = None
 
     # ── Detection entry point ─────────────────────────────────────────
 
@@ -441,6 +315,24 @@ class BuildPipeline:
             return
 
         if not is_manipulator_online:
+            return
+
+        # Initial scan: trigger immediately once online, don't wait for pile
+        if (self._scanner is not None
+                and not self._has_done_initial_scan
+                and self.structure is not None):
+            self._has_done_initial_scan = True
+            self._gesture_manager.stop_idle()
+            self._idle_since = None
+            self.logger.info(
+                "Manipulator online — triggering initial structure scan"
+            )
+            self._build_phase = 'scan'
+            self._emit_phase('scan', detail='initial_scan')
+            self._scanner.start_scan(
+                on_result=self._on_scan_result,
+                skip_orbit=True,
+            )
             return
 
         if not detected_objects:
@@ -474,27 +366,12 @@ class BuildPipeline:
                 self._mark_idle()
                 return
 
-            # Initial scan: on first detection with scanner, scan before picking
-            if (self._scanner is not None
-                    and not self._has_done_initial_scan):
-                self._has_done_initial_scan = True
-                self._cancel_idle_chomp()
-                self.logger.info(
-                    "First pile detection — triggering initial structure scan"
-                )
-                self._build_phase = 'scan'
-                self._emit_phase('scan', detail='initial_scan')
-                self._scanner.start_scan(
-                    on_result=self._on_scan_result,
-                    skip_orbit=True,
-                )
-                return
-
             if not self._needed_type_in_pile(detected_pile):
                 self._mark_idle()
                 return
             else:
-                self._cancel_idle_chomp()
+                self._gesture_manager.stop_idle()
+                self._idle_since = None
 
             # Prefer unassigned blocks from last scan over pile
             if self._scan_unassigned and self._next_block_type is not None:
@@ -644,7 +521,8 @@ class BuildPipeline:
             self.on_approach_complete()
         elif self._build_phase == 'place':
             self.on_place_complete()
-        elif self._build_phase == 'scan':
+        elif self._build_phase == 'scan' or (
+                self._scanner is not None and self._scanner.is_active):
             self._scanner.on_trajectory_complete()
         elif self._build_phase == 'clearing_drop':
             self._pickup_context = None
@@ -1481,9 +1359,8 @@ class BuildPipeline:
         q_solutions : list[float]
             Flat list of solved joint angles.
         """
-        # Route IK responses during scanning to scanner
-        if (self._build_phase == 'scan'
-                and self._scanner is not None):
+        # Route IK responses to scanner whenever it's active
+        if (self._scanner is not None and self._scanner.is_active):
             self._scanner.on_ik_response(
                 request_id, success, q_solutions,
             )
@@ -1630,7 +1507,8 @@ class BuildPipeline:
         self._scan_unassigned = None
         if self._scanner is not None and self._scanner.is_active:
             self._scanner.reset()
-        self._cancel_idle_scan()
+        self._gesture_manager.stop_idle()
+        self._idle_since = None
 
     # ── Contact / grip failure recovery ───────────────────────────────
 

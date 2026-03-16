@@ -905,9 +905,9 @@ class DetectorNode(Node):
         axes[2].legend(fontsize=8)
 
         plt.tight_layout()
-        plt.savefig('/tmp/detect_base_grid_debug.png', dpi=150)
+        plt.savefig('/home/robot/robotws/src/legobuilder/tmp/detect_base_grid_debug.png', dpi=150)
         plt.close(fig)
-        self.logger.info(
+        self.logger.debug(
             "[detect_base_grid] Debug plot saved to "
             "/tmp/detect_base_grid_debug.png"
         )

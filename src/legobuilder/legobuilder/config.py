@@ -71,7 +71,7 @@ GRIP_FAILURE_EFFORT_THRESHOLD = -0.7   # Nm — effort > this means no block hel
 GRIP_FAILURE_CONSECUTIVE_FRAMES = 10   # ticks at 100Hz = 100ms debounce
 
 # ── Idle chomp animation ────────────────────────────────────────────
-IDLE_CHOMP               = False  # enable/disable idle gripper animation
+IDLE_CHOMP               = True  # enable/disable idle gripper animation
 IDLE_CHOMP_BURST_COUNT   = 4     # open/close cycles per burst
 IDLE_CHOMP_DURATION      = 0.3   # seconds for each open or close motion
 IDLE_CHOMP_PAUSE         = 5.0   # seconds between bursts
@@ -173,6 +173,10 @@ Q_READY = np.array([
 
 Q_SCAN = np.array([
     0.70, -0.05, 1.24, -1.09, 0, GRIPPER_MOTOR_OPEN_RAD,
+])
+
+Q_CHOMP = np.array([
+    -0.70, 0, pi/2, -0.785398, 0, GRIPPER_MOTOR_OPEN_RAD,
 ])
 
 Q_CONNECTION_CHECK = np.array([
