@@ -11,7 +11,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 
 from legobuilder_interfaces.msg import ContourInfoArray, ContourInfoMsg
 
-from legobuilder.config import INNER_RADIUS, OUTER_RADIUS
+from legobuilder.config import INNER_RADIUS, OUTER_RADIUS, BLOCK_SIZE
 from legobuilder.schemas import ContourInfo
 
 
@@ -78,7 +78,7 @@ def build_contour_info_array(
             contour_msg.shape_type = ContourInfoMsg.SQUARE
             contour_msg.center_x = float(ci.center_xy[0])
             contour_msg.center_y = float(ci.center_xy[1])
-            contour_msg.center_z = float(getattr(ci, 'center_z', 0.0))
+            contour_msg.center_z = float(ci.center_z)
             contour_msg.center_u = int(ci.center_uv[0])
             contour_msg.center_v = int(ci.center_uv[1])
             contour_msg.length_px = int(ci.size_px) 

@@ -363,11 +363,25 @@ class BuildPipeline:
         self._emit('structure_update', {
             'placed_grid': self.structure.placed_grid.tolist(),
         })
+        self.pending_placement = None
+        self._pickup_context = None
+        self._precompute_manager.clear()
         self._build_phase = None
         self._emit_phase('idle')
 
         if result.target_cell is None:
             self.logger.info("Idle scan: build complete — all cells filled")
+            return
+
+        # Wrong-color block on the structure — remove it first
+        if result.is_mistake:
+            self.logger.info(
+                f"Idle scan: mistake detected: {result.block_type} at "
+                f"{result.target_cell} — initiating removal"
+            )
+            self._cancel_idle_chomp()
+            self._cancel_idle_scan()
+            self._start_mistake_removal(result.target_cell, result.block_type)
             return
 
         self._next_target_cell = result.target_cell
@@ -709,40 +723,6 @@ class BuildPipeline:
         else:
             self.proceed_to_approach()
 
-    def _complete_clearing_drop(self) -> None:
-        """Drop a cleared neighbor block away from other detected blocks."""
-        self.logger.info(
-            "Clearing drop: releasing block and returning to Q_READY"
-        )
-
-        from legobuilder.config import grip_check_roll as get_grip_check_roll
-        p_pick = self._pickup_context['p_pick']
-        detected_objects = self._pickup_context.get('detected_objects') or []
-
-        # Find drop position that maximizes distance from nearest detected block
-        best_drop_xy = p_pick[:2].copy()
-        max_min_dist = 0.0
-        candidates = [
-            reference_xy + np.array([0.05, 0]),
-            reference_xy + np.array([-0.05, 0]),
-            reference_xy + np.array([0, 0.05]),
-            reference_xy + np.array([0, -0.05]),
-        ]
-        for cand in candidates:
-            if cand[0] <= PILE_X_MIN or cand[1] <= 0:
-                continue
-            if not is_point_reachable(np.array([cand[0], cand[1], 0.0])):
-                continue
-            min_dist = float('inf')
-            for det_obj in detected_objects:
-                d = np.linalg.norm(cand - np.array(det_obj.center_xyz[:2]))
-                min_dist = min(min_dist, d)
-            if min_dist > max_min_dist:
-                max_min_dist = min_dist
-                best_xy = cand
-
-        return best_xy
-
     def _plan_gentle_place_states(
         self, drop_xy: np.ndarray,
     ) -> list[TrajectoryState]:
@@ -771,7 +751,7 @@ class BuildPipeline:
                     o=place_o,
                     gripper_open=False,
                 ),
-                min_duration=DURATION,
+                min_duration=DURATION/2,
             ),
             # 2. Descend to surface
             TrajectoryState(
@@ -780,7 +760,7 @@ class BuildPipeline:
                     o=place_o,
                     gripper_open=False,
                 ),
-                min_duration=DURATION / 2,
+                min_duration=DURATION / 4,
             ),
             # 3. Release
             TrajectoryState(
@@ -799,7 +779,7 @@ class BuildPipeline:
                     o=place_o,
                     gripper_open=True,
                 ),
-                min_duration=DURATION / 2,
+                min_duration=DURATION / 4,
             ),
         ]
 
@@ -825,6 +805,52 @@ class BuildPipeline:
         }
         self._build_phase = 'clearing_drop'
         self._emit_phase('clearing_drop')
+        
+    def _find_pile_drop_xy(self, reference_xy: np.ndarray) -> np.ndarray:
+        """Find an XY position in the pile that maximizes distance from
+        other detected blocks.
+
+        Evaluates four candidate offsets around *reference_xy*, filters
+        to positions within the pile area, and returns the one whose
+        nearest neighbor is farthest away.
+
+        Parameters
+        ----------
+        reference_xy : np.ndarray
+            2D [x, y] origin for candidate generation.
+
+        Returns
+        -------
+        np.ndarray
+            2D [x, y] of the best drop position.
+        """
+        detected_objects = self._detected_pile or []
+
+        best_xy = reference_xy.copy()
+        # Ensure the fallback is within the pile area
+        best_xy[0] = max(best_xy[0], PILE_X_MIN + 0.05)
+
+        max_min_dist = 0.0
+        candidates = [
+            reference_xy + np.array([0.05, 0]),
+            reference_xy + np.array([-0.05, 0]),
+            reference_xy + np.array([0, 0.05]),
+            reference_xy + np.array([0, -0.05]),
+        ]
+        for cand in candidates:
+            if cand[0] <= PILE_X_MIN or cand[1] <= 0:
+                continue
+            if not is_point_reachable(np.array([cand[0], cand[1], 0.0])):
+                continue
+            min_dist = float('inf')
+            for det_obj in detected_objects:
+                d = np.linalg.norm(cand - np.array(det_obj.center_xyz[:2]))
+                min_dist = min(min_dist, d)
+            if min_dist > max_min_dist:
+                max_min_dist = min_dist
+                best_xy = cand
+
+        return best_xy
 
     def _complete_mistake_drop(self) -> None:
         """Gently place a wrong-color block in the least occupied region
@@ -992,7 +1018,7 @@ class BuildPipeline:
 
     def run_connection_detection_check(self) -> None:
         """Send a connection check request to the detector."""
-        self.logger.info(
+        self.logger.debug(
             "Running grip connection detection check"
         )
         request_id = self._request_connection_check()
@@ -1451,7 +1477,7 @@ class BuildPipeline:
             trajectory_states = data['trajectory_states']
             obj = data.get('obj')
             phase = data.get('phase')
-            self.logger.info(f"Processing IK solutions for phase: {phase}")
+            self.logger.debug(f"Processing IK solutions for phase: {phase}")
 
             apply_ik_solutions(trajectory_states, q_solutions)
 

@@ -171,7 +171,7 @@ class StructureScanner:
         self._skip_orbit = skip_orbit
         self._accumulated_detections = []
 
-        self.logger.info("Starting structure scan")
+        self.logger.debug("Starting structure scan")
         self._transition_to_move_to_scan()
 
     # ── State transitions ─────────────────────────────────────────────
@@ -219,7 +219,7 @@ class StructureScanner:
         """Request worldmap contour detection and start timeout."""
         self._state = self.DETECT
         self._emit('state_change', {'state': self.DETECT})
-        self.logger.info("Scan detect: requesting worldmap detection")
+        self.logger.debug("Scan detect: requesting worldmap detection")
         if VERIFY_SCAN_SOURCE == 1:
             self._request_scan(ScanRequestMsg.DETECT_FROM_LATEST)
         else:
@@ -244,7 +244,7 @@ class StructureScanner:
             self._finish_with_empty()
             return
 
-        self.logger.info(
+        self.logger.debug(
             f"Starting orbit scan with "
             f"{len(self._orbit_waypoints)} waypoints"
         )
@@ -446,7 +446,7 @@ class StructureScanner:
             matched_count = int(np.count_nonzero(placed_grid))
             # Only trigger orbit if we expected some blocks and got < 50%
             if expected_visible > 0 and matched_count < expected_visible * 0.5:
-                self.logger.info(
+                self.logger.debug(
                     f"Low match rate ({matched_count}/{expected_visible}), "
                     f"triggering orbit fallback"
                 )

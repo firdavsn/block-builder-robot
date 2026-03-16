@@ -32,7 +32,6 @@ from legobuilder.config import (
     PLACEMENT_PUSH,
     BLOCK_TOP_OFFSET,
     PICK_Z,
-    PICK_Z_CLEARING,
     PICK_TILT,
     grip_check_roll as get_grip_check_roll,
     wrap_roll,
@@ -423,6 +422,7 @@ class BlockStructure:
         dx = corners[1][0] - corners[0][0]
         dy = corners[1][1] - corners[0][1]
         self.roll = np.arctan2(dy, dx)
+        self.logger.info(f"BlockStructure.update_grid_coords: roll={self.roll}")
 
     def get_simulated_detection_grid(self) -> np.ndarray:
         """
@@ -1041,24 +1041,29 @@ class BlockStructure:
 
         # Separation trajectory (if attached)
         if blocks_attached == 1:
-            if p_pick[0] <= PILE_X_MIN:
-                # Block is on the grid — relocate above pile before separating
-                sep_states = self.separator.plan_relocate_and_separate(
-                    p_pick, connected_directions, center_z,
-                )
-            else:
+            if p_pick[0] > PILE_X_MIN:
                 sep_states = self.separator.plan_single_face(
                     p_pick, connected_directions
                 )
+            else:     # NOTE: ignoring as this should be solvable after failing connection check
+                sep_states = []
+            #     # Block is on the grid — relocate above pile before separating
+            #     sep_states = self.separator.plan_relocate_and_separate(
+            #         p_pick, connected_directions, center_z,
+            #     )
+            #     new_p_pick = sep_states[-1].final_state.p
+            #     new_p_pick[2] = p_pick[2]
+            #     p_pick = new_p_pick
+                
             states.extend(sep_states)
-
+            
         # 4. Lift (roll aligned for grip check)
         # Lift higher when picking from base grid area to avoid
         # collision with structure blocks during wrist tilt.
         grip_check_height = self.APPROACH_HEIGHT
         if p_pick[0] <= PILE_X_MIN:
             grip_check_height = self.APPROACH_HEIGHT * 2
-
+        
         states.extend([
             TrajectoryState(
                 final_state=ManipulatorState(
@@ -1080,6 +1085,7 @@ class BlockStructure:
             'clearing': clearing_obj is not None,
             'detected_objects': detected_objects if clearing_obj is not None else None,
         }
+        self.logger.info(f"plan_grasp context: {context}")
 
         return obj, states, context
 

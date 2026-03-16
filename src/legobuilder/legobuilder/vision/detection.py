@@ -54,6 +54,7 @@ from legobuilder.config import (
     SHOW_LEVEL_SEGMENTATIONS_VISUALIZATION,
     EE_CAM_HSV_LIMITS,
     CONNECTION_DETECTION_CELL_SIZE,
+    GRID_PLACEMENT
 )
 
 
@@ -424,9 +425,9 @@ class Detector:
             self.mapper = voxel_mapper
 
             for level in range(1, WORLDMAP_CONTOUR_MAX_LEVELS + 1):
-                z_center = level * BLOCK_SIZE
-                z_min = z_center - BLOCK_SIZE / 2 if level > 1 else z_center - BLOCK_SIZE / 4
-                z_max = z_center + BLOCK_SIZE / 2
+                z_level = level * BLOCK_SIZE + (+BLOCK_SIZE if GRID_PLACEMENT else 0) # need to apply offset since voxel_store.integrate() calibrates for table height (which in this case is the foundation grid height)
+                z_min = z_level - BLOCK_SIZE / 2 if level > 1 else z_level - BLOCK_SIZE / 4
+                z_max = z_level + BLOCK_SIZE / 2
 
                 result = world_map.query_region(
                     xy_center=cfg.workspace_base_xy,
@@ -519,7 +520,7 @@ class Detector:
                             continue
                         ci.color = Color(avg_color)
                         ci.z_level = level
-                        ci.center_z = z_center - BLOCK_SIZE / 2
+                        ci.center_z = level*BLOCK_SIZE + BLOCK_SIZE / 2 + (-BLOCK_SIZE if not GRID_PLACEMENT else 0)
                         level_contour_infos.append(ci)
 
                 if level_contour_infos:
@@ -1056,6 +1057,7 @@ class Detector:
             size_px=length_px,
             corner_uvs=geom['corner_uvs'],
             corner_xys=corner_xys,
+            center_z=BLOCK_SIZE/2,
             angle=angle,
             quaternion=self._angle_to_quaternion(angle),
         )
@@ -1199,6 +1201,7 @@ class Detector:
                     size_px=cell_size,
                     corner_uvs=corner_uvs,
                     corner_xys=corner_xys,
+                    center_z=BLOCK_SIZE/2,
                     angle=rect_info.angle,
                     quaternion=rect_info.quaternion,
                     corner_conns_px=corner_conns_px,

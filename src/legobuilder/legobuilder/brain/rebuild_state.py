@@ -94,16 +94,41 @@ def rebuild_placed_grid(
 
     if logger:
         for cell, det in assigned_cells.items():
+            pos = cell_positions[cell]
+            dx = det.center_xyz[0] - float(pos[0])
+            dy = det.center_xyz[1] - float(pos[1])
+            dz = det.center_xyz[2] - float(pos[2])
             logger.info(
-                f"rebuild: matched {cell} <- {det.obj_type.name} "
+                f"rebuild: matched (r,c,l)={cell} <- {det.obj_type.name} "
                 f"[{det.center_xyz[0]:.4f}, {det.center_xyz[1]:.4f}, "
-                f"{det.center_xyz[2]:.4f}]"
+                f"{det.center_xyz[2]:.4f}] "
+                f"\u0394(x={dx:+.4f}, y={dy:+.4f}, z={dz:+.4f})"
             )
         for det in unassigned:
+            # Find nearest candidate cell for diagnostic info
+            nearest_cell = None
+            nearest_dist = float('inf')
+            for cell, pos in cell_positions.items():
+                d = ((det.center_xyz[0] - float(pos[0])) ** 2
+                     + (det.center_xyz[1] - float(pos[1])) ** 2
+                     + (det.center_xyz[2] - float(pos[2])) ** 2) ** 0.5
+                if d < nearest_dist:
+                    nearest_dist = d
+                    nearest_cell = cell
+            suffix = ""
+            if nearest_cell is not None:
+                pos = cell_positions[nearest_cell]
+                dx = det.center_xyz[0] - float(pos[0])
+                dy = det.center_xyz[1] - float(pos[1])
+                dz = det.center_xyz[2] - float(pos[2])
+                suffix = (
+                    f" nearest={nearest_cell} "
+                    f"\u0394(x={dx:+.4f}, y={dy:+.4f}, z={dz:+.4f})"
+                )
             logger.info(
                 f"rebuild: unassigned {det.obj_type.name} "
                 f"[{det.center_xyz[0]:.4f}, {det.center_xyz[1]:.4f}, "
-                f"{det.center_xyz[2]:.4f}]"
+                f"{det.center_xyz[2]:.4f}]{suffix}"
             )
 
     # 5. Build placed_grid.

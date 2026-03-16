@@ -14,6 +14,7 @@ Usage::
 
 import asyncio
 import json
+import signal
 from collections import deque
 from contextlib import asynccontextmanager
 
@@ -23,6 +24,17 @@ from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 
 _clients: list[asyncio.Queue] = []
 _recent_events: deque = deque(maxlen=200)
+_shutdown_event: asyncio.Event = asyncio.Event()
+
+
+def _notify_shutdown():
+    """Signal all SSE generators to exit."""
+    _shutdown_event.set()
+    for q in _clients:
+        try:
+            q.put_nowait(None)
+        except asyncio.QueueFull:
+            pass
 
 
 @asynccontextmanager
@@ -30,8 +42,33 @@ async def lifespan(app: FastAPI):
     """Initialize and tear down server state."""
     _clients.clear()
     _recent_events.clear()
+    _shutdown_event.clear()
+
+    # Install signal handlers so SSE connections drop before uvicorn
+    # tries to drain them (avoids the shutdown deadlock).
+    loop = asyncio.get_running_loop()
+    original_handlers = {}
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        original_handlers[sig] = loop._default_executor  # save ref
+        try:
+            original = signal.getsignal(sig)
+            original_handlers[sig] = original
+
+            def _handler(signum, frame, _orig=original):
+                _notify_shutdown()
+                # Re-raise to uvicorn so it proceeds with shutdown
+                if callable(_orig) and _orig not in (signal.SIG_DFL, signal.SIG_IGN):
+                    _orig(signum, frame)
+                else:
+                    raise KeyboardInterrupt
+
+            signal.signal(sig, _handler)
+        except (OSError, ValueError):
+            pass  # not main thread, skip
+
     print("Dashboard server ready")
     yield
+    _notify_shutdown()
     _clients.clear()
 
 
@@ -70,11 +107,13 @@ async def event_stream(request: Request):
 
     async def generate():
         try:
-            while True:
+            while not _shutdown_event.is_set():
                 if await request.is_disconnected():
                     break
                 try:
                     event = await asyncio.wait_for(q.get(), timeout=15)
+                    if event is None:
+                        break  # Shutdown sentinel
                     yield f"data: {json.dumps(event, default=str)}\n\n"
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"

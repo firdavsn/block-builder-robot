@@ -250,10 +250,10 @@ class Trajectory:
         actual_effort = actual_tau[GRIPPER_JOINT_INDEX]
         is_fail = actual_effort > GRIP_FAILURE_EFFORT_THRESHOLD
 
-        if is_fail:
-            self.logger.info(f"grip failed. effort: {actual_effort:.2f} Nm")
-        else:
-            self.logger.info(f"grip ok. effort: {actual_effort:.2f} Nm")
+        # if is_fail:
+        #     self.logger.info(f"grip failed. effort: {actual_effort:.2f} Nm")
+        # else:
+        #     self.logger.info(f"grip ok. effort: {actual_effort:.2f} Nm")
 
         return is_fail
 

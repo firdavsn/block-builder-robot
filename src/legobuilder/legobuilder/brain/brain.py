@@ -199,7 +199,7 @@ class BrainNode(Node):
         if STRUCTURE_BUILD_DEMO:
             if GRID_PLACEMENT:
                 structure = BlockStructure.from_json(
-                    filename='src/legobuilder/assemblies/flower_full.json',
+                    filename='src/legobuilder/assemblies/flower.json',
                     logger=self.logger,
                 )
             else:

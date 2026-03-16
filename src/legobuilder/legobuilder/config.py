@@ -57,7 +57,7 @@ OUTER_RADIUS = 0.6  # meters (conservative, gripper facing down)
 INNER_RADIUS = 0.25  # meters
 # Gap: BASE_MOTOR_POS is approximate — measure actual base motor XYZ
 # for accurate reachability checks
-BASE_MOTOR_POS = np.array([0.7623, 0.1016, 0.0254])
+BASE_MOTOR_POS = np.array([0.7635, 0.1016, 0.0254])
 
 # ── Gripper ─────────────────────────────────────────────────────────
 # Motor radians <-> URDF prismatic meters conversion.
@@ -397,7 +397,7 @@ VERIFY_MIN_ORIGIN_VOTES = 2             # min matched blocks to update origin
 MAX_PLACEMENT_VERIFY_RETRIES = 2
 MAX_VERIFY_GRIP_RETRIES = 2             # max recovery grasp retries on grip failure
 VERIFY_MOVE_DURATION = 2.0              # seconds for verification movements
-ORBIT_SCAN_POSITIONS = 3
+ORBIT_SCAN_POSITIONS = 1
 ORBIT_SCAN_RADIUS = 0             # m lateral offset from target
 ORBIT_SCAN_HEIGHT = 0.50              # m above target for orbit viewpoints
 ORBIT_SCAN_DWELL_TIME = 1.0            # seconds at each orbit position
@@ -430,8 +430,7 @@ ARM_OCCLUSION_RADII = {
 }
 
 BLOCK_TOP_OFFSET = 0.01
-PICK_Z = 3 * BLOCK_SIZE / 4 + BLOCK_TOP_OFFSET # Small offset to pick from the top; NOTE: assume center_z is at bottom of block not middle
-PICK_Z_CLEARING = BLOCK_SIZE / 2 + BLOCK_TOP_OFFSET  # ~34mm, grips at block midpoint for firmer hold
+PICK_Z = BLOCK_SIZE / 4 + BLOCK_TOP_OFFSET # Small offset to pick from the topbottom of block not middle
 PICK_TILT = -pi          # gripper pointing straight down
 # ── Gravity Compensation ────────────────────────────────────────────
 STARTUP_GRAV_DURATION = 5.0  # seconds
@@ -482,7 +481,7 @@ CALIBRATE_Z_POSES = []
 _layers = 2     # number of z-height layers to sample
 _samples = 4
 # number of radial (y) positions per layer
-_p0 = np.array([0.765, 0.45, 0.05]) # starting pos: arm is right in front of base motor
+_p0 = np.array([0.764, 0.45, 0.05]) # starting pos: arm is right in front of base motor
 _dp = (0.66 - 0.37) / (_samples - 1) # step size in y to sweep from near (0.37m) to far reach (0.66m)
 _dh = 0.1 # each layer is _dh m higher than previous
 for _i in range(_layers):
