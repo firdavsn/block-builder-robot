@@ -1,13 +1,15 @@
-"""Idle gesture management -- scan/chomp cycle coordination.
+"""Idle gesture management -- scan/chomp/nod cycle coordination.
 
 Manages the idle scan-then-chomp animation cycle as a sequential
-state machine.  Follows the callback-injection pattern: receives
-injected functions for ROS operations -- no ROS imports.
+state machine, extended with a help-me nod gesture for unreachable
+blocks.  Follows the callback-injection pattern: receives injected
+functions for ROS operations -- no ROS imports.
 
-States: INACTIVE -> MOVE_TO_SCAN -> SCANNING -> MOVE_TO_CHOMP -> CHOMPING
-        (CHOMPING loops back to MOVE_TO_SCAN; stop_idle() from any state -> INACTIVE)
+States: INACTIVE -> MOVE_TO_SCAN -> SCANNING -> [MOVE_TO_CHOMP -> CHOMPING | MOVE_TO_NOD -> NODDING -> POST_NOD_PAUSE]
+        (CHOMPING loops back to MOVE_TO_SCAN; POST_NOD_PAUSE either exits or loops; stop_idle() from any state -> INACTIVE)
 """
 
+from math import atan2
 from typing import Callable, Optional
 
 import numpy as np
@@ -15,7 +17,7 @@ import numpy as np
 from legobuilder.kinematics.trajectory import TrajectoryState
 from legobuilder.kinematics.block_manipulator import ManipulatorState
 from legobuilder.config import (
-    Q_SCAN, Q_CHOMP, DURATION,
+    Q_SCAN, Q_CHOMP, DURATION, BLOCK_SIZE, BASE_MOTOR_POS,
     IDLE_CHOMP_BURST_COUNT, IDLE_CHOMP_DURATION,
     IDLE_CHOMP_PAUSE, IDLE_CHOMP_CLOSED_RAD,
     GRIPPER_JOINT_INDEX, GRIPPER_MOTOR_OPEN_RAD,
@@ -56,6 +58,9 @@ class GestureManager:
     SCANNING = 'scanning'
     MOVE_TO_CHOMP = 'move_to_chomp'
     CHOMPING = 'chomping'
+    MOVE_TO_NOD = 'move_to_nod'
+    NODDING = 'nodding'
+    POST_NOD_PAUSE = 'post_nod_pause'
 
     def __init__(
         self,
@@ -66,6 +71,9 @@ class GestureManager:
         scanner,
         logger,
         scan_result_callback: Optional[Callable] = None,
+        unreachable_tracker=None,
+        structure=None,
+        on_nod_complete_callback: Optional[Callable] = None,
     ):
         self._publish_trajectory = publish_trajectory_fn
         self._create_timer = create_timer_fn
@@ -74,9 +82,14 @@ class GestureManager:
         self._scanner = scanner
         self.logger = logger
         self._scan_result_callback = scan_result_callback
+        self._unreachable_tracker = unreachable_tracker
+        self._structure = structure
+        self._on_nod_complete_callback = on_nod_complete_callback
 
         self._state: str = self.INACTIVE
         self._timer = None
+        self._nod_target_cell = None
+        self._has_pickable_block = False
 
     # ── Public API ────────────────────────────────────────────────────
 
@@ -107,6 +120,8 @@ class GestureManager:
         if self._scanner is not None and self._scanner.is_active:
             self._scanner.reset()
         self._state = self.INACTIVE
+        self._nod_target_cell = None
+        self._has_pickable_block = False
 
     # ── State Transitions (internal) ─────────────────────────────────
 
@@ -137,17 +152,32 @@ class GestureManager:
         )
 
     def _on_scan_result(self, result) -> None:
-        """Scanner callback: scan complete, relay result and move to chomp."""
+        """Scanner callback: scan complete, relay result and decide next gesture."""
         if self._state != self.SCANNING:
             return  # guard against callback after stop_idle
-        self.logger.info("GestureManager: scan complete, moving to chomp")
+        self.logger.info("GestureManager: scan complete")
         # Relay result to pipeline before transitioning
         if self._scan_result_callback is not None:
             self._scan_result_callback(result)
         # Check if callback called stop_idle()
         if self._state != self.SCANNING:
             return
-        self._transition_to_move_to_chomp()
+
+        # Store whether a pickable block was found (target_cell is not None)
+        self._has_pickable_block = (
+            result.target_cell is not None and not result.is_mistake
+        )
+
+        # Nod decision: nod at first non-ignored unreachable block
+        nod_target = self._pick_nod_target()
+        if nod_target is not None:
+            self._nod_target_cell = nod_target
+            self.logger.info(
+                f"GestureManager: nodding at unreachable block {nod_target}"
+            )
+            self._transition_to_move_to_nod()
+        else:
+            self._transition_to_move_to_chomp()
 
     def _transition_to_move_to_chomp(self) -> None:
         """Publish trajectory to Q_CHOMP and set timer for arrival."""
@@ -204,6 +234,121 @@ class GestureManager:
             return  # stale callback guard
         self.logger.info("GestureManager: chomp complete, cycling back to scan")
         self._transition_to_move_to_scan()
+
+    # ── Nod Gesture ────────────────────────────────────────────────────
+
+    def _pick_nod_target(self):
+        """Select one unreachable block to nod at (first non-ignored)."""
+        if self._unreachable_tracker is None:
+            return None
+        statuses = self._unreachable_tracker.get_all_statuses()
+        for cell, status in statuses.items():
+            if not status.permanently_ignored:
+                return cell
+        return None
+
+    def _compute_nod_joint_config(self, cell):
+        """Compute joint config to hover above an unreachable block.
+
+        Rotates base joint to face the block's world position.
+        Uses Q_SCAN shoulder/elbow/wrist angles (a "looking at structure" pose).
+        Gripper stays closed to differentiate from chomp.
+        """
+        row, col, layer = cell
+        world_pos = self._structure.get_world_position(row, col, layer)
+        # Base angle: atan2 of vector from base motor to block
+        base_angle = atan2(
+            world_pos[1] - BASE_MOTOR_POS[1],
+            world_pos[0] - BASE_MOTOR_POS[0],
+        )
+        q = Q_SCAN.copy()
+        q[0] = base_angle  # rotate base to face block
+        q[GRIPPER_JOINT_INDEX] = GRIPPER_MOTOR_OPEN_RAD  # will close in trajectory
+        return q
+
+    def _transition_to_move_to_nod(self):
+        """Publish trajectory to hover above nod target and set arrival timer."""
+        hover_q = self._compute_nod_joint_config(self._nod_target_cell)
+        states = [
+            TrajectoryState(
+                final_state=ManipulatorState(q=hover_q, gripper_open=False),
+                min_duration=self._IDLE_MOVE_DURATION,
+            )
+        ]
+        self._publish_trajectory(states, TrajectoryCommandMsg.COMMAND_REPLACE)
+        self._state = self.MOVE_TO_NOD
+        self._set_timer(self._IDLE_MOVE_DURATION, self._on_at_nod_pose)
+
+    def _on_at_nod_pose(self):
+        """Timer callback: arrived above block, start nod gesture."""
+        self._cancel_all_timers()
+        if self._state != self.MOVE_TO_NOD:
+            return  # stale callback guard
+        self._state = self.NODDING
+        self.logger.info("GestureManager: at nod pose, starting nod")
+        hover_q = self._compute_nod_joint_config(self._nod_target_cell)
+        burst = self._build_nod_trajectory(hover_q)
+        self._publish_trajectory(burst, TrajectoryCommandMsg.COMMAND_REPLACE)
+        # Timer for nod duration
+        nod_duration = 3 * 2 * 0.35  # 3 cycles * 2 half-cycles * 0.35s each = 2.1s
+        self._set_timer(nod_duration, self._on_nod_complete)
+
+    def _build_nod_trajectory(self, hover_q):
+        """Build 3-cycle wrist tilt nod at a fixed hover joint configuration.
+
+        Alternates wrist_tilt (joint index 3) between +/- TILT_DELTA
+        from the base hover position. Gripper stays closed throughout.
+        """
+        WRIST_TILT_INDEX = 3
+        TILT_DELTA = 0.45  # ~25-26 degrees
+        NOD_DURATION = 0.35  # seconds per half-cycle
+
+        states = []
+        base_tilt = hover_q[WRIST_TILT_INDEX]
+        for _ in range(3):
+            q_up = hover_q.copy()
+            q_up[WRIST_TILT_INDEX] = base_tilt + TILT_DELTA
+            states.append(TrajectoryState(
+                final_state=ManipulatorState(q=q_up, gripper_open=False),
+                min_duration=NOD_DURATION,
+            ))
+            q_down = hover_q.copy()
+            q_down[WRIST_TILT_INDEX] = base_tilt - TILT_DELTA
+            states.append(TrajectoryState(
+                final_state=ManipulatorState(q=q_down, gripper_open=False),
+                min_duration=NOD_DURATION,
+            ))
+        return states
+
+    def _on_nod_complete(self):
+        """Timer callback: nod finished, enter post-nod pause."""
+        self._cancel_all_timers()
+        if self._state != self.NODDING:
+            return  # stale callback guard
+        self._state = self.POST_NOD_PAUSE
+        self.logger.info("GestureManager: nod complete, pausing")
+        # Record the nod attempt (only after full completion)
+        if self._unreachable_tracker is not None and self._nod_target_cell is not None:
+            self._unreachable_tracker.record_nod_attempt(self._nod_target_cell)
+        # 1.5 second pause above the block
+        self._set_timer(1.5, self._on_post_nod_pause_complete)
+
+    def _on_post_nod_pause_complete(self):
+        """Timer callback: post-nod pause done, decide next action."""
+        self._cancel_all_timers()
+        if self._state != self.POST_NOD_PAUSE:
+            return  # stale callback guard
+        self.logger.info(
+            f"GestureManager: post-nod pause done, "
+            f"has_pickable={self._has_pickable_block}"
+        )
+        self._nod_target_cell = None
+        if self._on_nod_complete_callback is not None:
+            self._on_nod_complete_callback(self._has_pickable_block)
+        # After callback, if still in POST_NOD_PAUSE (callback didn't stop_idle),
+        # cycle back to scan
+        if self._state == self.POST_NOD_PAUSE:
+            self._transition_to_move_to_scan()
 
     # ── Timer Management ─────────────────────────────────────────────
 

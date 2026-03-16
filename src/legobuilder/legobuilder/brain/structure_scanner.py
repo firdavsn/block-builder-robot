@@ -520,8 +520,37 @@ class StructureScanner:
         self._orbit_waypoints = []
         self._accumulated_detections = []
 
+        # Publish unreachable block state to dashboard on every scan
+        if self._unreachable_tracker is not None:
+            self._publish_unreachable_event()
+
         if self._on_result is not None:
             self._on_result(result)
+
+    def _publish_unreachable_event(self):
+        """Publish unreachable block state to dashboard."""
+        import time as _time
+        statuses = self._unreachable_tracker.get_all_statuses()
+        blocks = []
+        for cell, status in statuses.items():
+            row, col, layer = cell
+            world_xyz = self.structure.get_world_position(row, col, layer)
+            blocks.append({
+                'grid_cell': {'row': int(row), 'col': int(col), 'layer': int(layer)},
+                'world_xyz': {
+                    'x': float(world_xyz[0]),
+                    'y': float(world_xyz[1]),
+                    'z': float(world_xyz[2]),
+                },
+                'reason': status.reason,
+                'nod_attempts': status.nod_attempts,
+                'permanently_ignored': status.permanently_ignored,
+            })
+        self._post_event({
+            'event_type': 'unreachable_blocks',
+            'timestamp': _time.time(),
+            'blocks': blocks,
+        })
 
     def _finish_with_empty(self) -> None:
         """Finish with an empty/zero placed_grid."""

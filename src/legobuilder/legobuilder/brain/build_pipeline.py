@@ -148,6 +148,11 @@ class BuildPipeline:
             scanner=scanner,
             logger=logger,
             scan_result_callback=self._on_idle_scan_result_from_gesture,
+            unreachable_tracker=(
+                scanner._unreachable_tracker if scanner is not None else None
+            ),
+            structure=structure,
+            on_nod_complete_callback=self._on_nod_complete,
         )
 
         self.executing_trajectory: bool = False
@@ -179,6 +184,7 @@ class BuildPipeline:
         self._connection_detection_timer = None
 
         self._idle_since: float | None = None
+        self._pending_nod_pickup = None  # Object deferred during nod
 
     # ── Dashboard events ─────────────────────────────────────────────
 
@@ -260,6 +266,7 @@ class BuildPipeline:
             )
             self._gesture_manager.stop_idle()
             self._idle_since = None
+            self._pending_nod_pickup = None
             self._start_mistake_removal(result.target_cell, result.block_type)
             return
 
@@ -283,13 +290,58 @@ class BuildPipeline:
                     break
 
         if matching_unassigned is not None:
+            # Check if unreachable blocks exist (nod will take priority)
+            tracker = getattr(self._scanner, '_unreachable_tracker', None)
+            has_nod_target = False
+            if tracker is not None:
+                statuses = tracker.get_all_statuses()
+                has_nod_target = any(
+                    not s.permanently_ignored for s in statuses.values()
+                )
+
+            if has_nod_target:
+                # Nod takes priority -- store pending pick for after nod
+                self._pending_nod_pickup = matching_unassigned
+                self.logger.info(
+                    f"Idle scan: deferring pickup of "
+                    f"{matching_unassigned.obj_type.name} until nod completes"
+                )
+            else:
+                self.logger.info(
+                    f"Idle scan: picking unassigned "
+                    f"{matching_unassigned.obj_type.name}"
+                )
+                self._gesture_manager.stop_idle()
+                self._idle_since = None
+                self._precompute_manager.pending_objects = [matching_unassigned]
+                self.process_next_object()
+
+    def _on_nod_complete(self, has_pickable_block: bool) -> None:
+        """Handle GestureManager nod completion.
+
+        Called by GestureManager after nod + pause. If a pickable block
+        was deferred during the nod, initiate pickup now. Otherwise
+        GestureManager will resume scan-chomp cycle automatically.
+
+        Parameters
+        ----------
+        has_pickable_block
+            True if the scan that triggered the nod also found a pickable block.
+        """
+        if self._pending_nod_pickup is not None:
+            pickup = self._pending_nod_pickup
+            self._pending_nod_pickup = None
             self.logger.info(
-                f"Idle scan: picking unassigned {matching_unassigned.obj_type.name}"
+                f"Nod complete: proceeding to pick "
+                f"{pickup.obj_type.name}"
             )
             self._gesture_manager.stop_idle()
             self._idle_since = None
-            self._precompute_manager.pending_objects = [matching_unassigned]
+            self._precompute_manager.pending_objects = [pickup]
             self.process_next_object()
+        else:
+            self.logger.info("Nod complete: no pending pickup, resuming idle")
+            # GestureManager handles transition back to scan-chomp
 
     # ── Detection entry point ─────────────────────────────────────────
 
@@ -1509,6 +1561,7 @@ class BuildPipeline:
             self._scanner.reset()
         self._gesture_manager.stop_idle()
         self._idle_since = None
+        self._pending_nod_pickup = None
 
     # ── Contact / grip failure recovery ───────────────────────────────
 
