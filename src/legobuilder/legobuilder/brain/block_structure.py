@@ -818,6 +818,7 @@ class BlockStructure:
             pos = self.get_world_position(r, c, l)
             augmented.append(_make_virtual_object(
                 self.placed_grid[r, c, l], (pos[0], pos[1], pos[2]),
+                angle=self.roll,
             ))
 
         # If block is near the table, include closest base-grid positions
@@ -833,6 +834,7 @@ class BlockStructure:
             for _, pos in base_positions[:3]:
                 augmented.append(_make_virtual_object(
                     1, (pos[0], pos[1], pos[2]),
+                    angle=self.roll,
                 ))
 
         # Compute face centers of the target object
@@ -990,6 +992,8 @@ class BlockStructure:
 
         pickup_roll = -obj.angle if obj.angle is not None else 0.0
 
+        # pickup_roll = self.compute_pickup_roll(obj, detected_objects)
+
         connected_directions = self.get_connected_directions(obj)
         if blocks_attached == 1:
             self.logger.debug(
@@ -1096,22 +1100,13 @@ class BlockStructure:
             # Get closest angles to side 
             side_xy = np.array([x, y])
 
+            dx = side_xy[0] - obj.center_xyz[0]
+            dy = side_xy[1] - obj.center_xyz[1]
             direction = None
-            # TODO: uncomment when needed
-            # if abs(side_xy[0] - obj.center_xyz[0]) < 1e-3 and abs(side_xy[1] - obj.center_xyz[1]) < 1e-3:
-            #     if z > obj.center_xyz[2]:
-            #         direction = Direction.FRONT
-            #     else:
-            #         direction = Direction.BACK
-            # self.logger.info(f"side_xy: {side_xy}, center_xy: {obj.center_xyz[:2]}")
-            if side_xy[0] <= obj.center_xyz[0] and side_xy[1] >= obj.center_xyz[1]:
-                direction = Direction.ABOVE
-            elif side_xy[0] >= obj.center_xyz[0] and side_xy[1] >= obj.center_xyz[1]:
-                direction = Direction.RIGHT
-            elif side_xy[0] <= obj.center_xyz[0] and side_xy[1] <= obj.center_xyz[1]:
-                direction = Direction.LEFT
-            elif side_xy[0] >= obj.center_xyz[0] and side_xy[1] <= obj.center_xyz[1]:
-                direction = Direction.BELOW
+            if abs(dy) > abs(dx):
+                direction = Direction.ABOVE if dy > 0 else Direction.BELOW
+            else:
+                direction = Direction.RIGHT if dx > 0 else Direction.LEFT
             
             if direction:
                 # self.logger.info(f'Determined {direction} is connected to the block')
