@@ -547,9 +547,10 @@ class StructureScanner:
                 'permanently_ignored': status.permanently_ignored,
             })
         self._post_event({
-            'event_type': 'unreachable_blocks',
+            'type': 'unreachable_blocks',
+            'source': 'scanner',
             'timestamp': _time.time(),
-            'blocks': blocks,
+            'data': {'blocks': blocks},
         })
 
     def _finish_with_empty(self) -> None:

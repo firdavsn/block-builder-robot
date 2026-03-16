@@ -152,13 +152,13 @@ _DASHBOARD_HTML = """\
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
-    background: #0d1117; color: #c9d1d9;
+    background: #F5F0E8; color: #3D3929;
     padding: 16px; line-height: 1.5;
   }
   h1 { font-size: 1.2rem; margin-bottom: 12px; }
   .header {
     display: flex; align-items: center; justify-content: space-between;
-    border-bottom: 1px solid #30363d; padding-bottom: 8px; margin-bottom: 16px;
+    border-bottom: 1px solid #D9D0C1; padding-bottom: 8px; margin-bottom: 16px;
   }
   .status-dot {
     width: 10px; height: 10px; border-radius: 50%;
@@ -174,11 +174,11 @@ _DASHBOARD_HTML = """\
     margin-bottom: 16px;
   }
   .card {
-    background: #161b22; border: 1px solid #30363d;
+    background: #FFFFFF; border: 1px solid #D9D0C1;
     border-radius: 6px; padding: 12px;
   }
   .card h2 {
-    font-size: 0.85rem; color: #8b949e;
+    font-size: 0.85rem; color: #8C8272;
     text-transform: uppercase; letter-spacing: 0.05em;
     margin-bottom: 8px;
   }
@@ -198,8 +198,8 @@ _DASHBOARD_HTML = """\
   .phase-clearing_drop { background: #8b949e; }
   .phase-connection_drop { background: #8b949e; }
   .kv { margin: 4px 0; }
-  .kv .label { color: #8b949e; font-size: 0.8rem; }
-  .kv .value { color: #e6edf3; }
+  .kv .label { color: #8C8272; font-size: 0.8rem; }
+  .kv .value { color: #3D3929; }
   .health-row {
     display: flex; gap: 24px; flex-wrap: wrap;
   }
@@ -208,18 +208,57 @@ _DASHBOARD_HTML = """\
     max-height: 300px; overflow-y: auto;
     font-size: 0.78rem; line-height: 1.6;
   }
-  .log-entry { border-bottom: 1px solid #21262d; padding: 2px 0; }
-  .log-time { color: #8b949e; }
-  .log-source { color: #58a6ff; }
-  .log-type { color: #d2a8ff; }
+  .log-entry { border-bottom: 1px solid #E5DDD0; padding: 2px 0; }
+  .log-time { color: #8C8272; }
+  .log-source { color: #2E7D32; }
+  .log-type { color: #7B1FA2; }
   #three-canvas {
     width: 100%; height: 350px;
     border-radius: 4px;
     cursor: grab;
+    background: #F5F0E8;
   }
   #three-canvas:active { cursor: grabbing; }
   .structure-stats {
-    margin-top: 8px; font-size: 0.8rem; color: #8b949e;
+    margin-top: 8px; font-size: 0.8rem; color: #8C8272;
+  }
+  .grid.has-unreachable {
+    grid-template-columns: 2fr 2fr 1fr;
+  }
+  .grid.has-unreachable .card.full {
+    grid-column: auto;
+  }
+  #unreachable-card {
+    display: none;
+  }
+  #unreachable-card.visible {
+    display: block;
+  }
+  #unreachable-canvas {
+    width: 100%; height: 350px;
+    border-radius: 4px;
+    cursor: grab;
+    background: #F5F0E8;
+  }
+  #unreachable-canvas:active { cursor: grabbing; }
+  #unreachable-panel {
+    display: none;
+  }
+  #unreachable-panel.visible {
+    display: block;
+  }
+  #unreachable-list {
+    font-size: 0.8rem;
+    line-height: 1.8;
+  }
+  .unreachable-entry {
+    border-bottom: 1px solid #E5DDD0;
+    padding: 4px 0;
+  }
+  .reason-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    display: inline-block; margin-right: 6px;
+    vertical-align: middle;
   }
 </style>
 </head>
@@ -238,6 +277,16 @@ _DASHBOARD_HTML = """\
     <div class="structure-stats">
       <span id="struct-info">Waiting for structure data...</span>
     </div>
+  </div>
+
+  <div id="unreachable-card" class="card">
+    <h2>Unreachable Blocks</h2>
+    <canvas id="unreachable-canvas"></canvas>
+  </div>
+
+  <div id="unreachable-panel" class="card">
+    <h2>Block Details</h2>
+    <div id="unreachable-list"></div>
   </div>
 
   <div class="card full">
@@ -312,11 +361,21 @@ const BLOCK_COLORS = {
   3: 0x00ff00,  // GREEN
   4: 0xff0000,  // RED
 };
+const UNREACHABLE_COLORS = {
+  'ungrippable': 0xe53935,
+  'overhang':    0xfb8c00,
+  'both':        0x8e24aa,
+};
+const UNREACHABLE_DOT_CSS = {
+  'ungrippable': '#e53935',
+  'overhang':    '#fb8c00',
+  'both':        '#8e24aa',
+};
 
 // ── Three.js scene setup ──────────────────────────────────────────
 const canvas = document.getElementById('three-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-renderer.setClearColor(0x1a1e24);
+renderer.setClearColor(0xF5F0E8);
 renderer.setPixelRatio(window.devicePixelRatio);
 
 const scene = new THREE.Scene();
@@ -430,7 +489,7 @@ function buildScene(block_grid, placed_grid) {
 
           // Dark edge outline
           const line = new THREE.LineSegments(edgeGeo,
-            new THREE.LineBasicMaterial({ color: 0x333333 }));
+            new THREE.LineBasicMaterial({ color: 0x999080 }));
           line.position.copy(mesh.position);
           placedGroup.add(line);
         } else {
@@ -462,6 +521,13 @@ function resizeRenderer() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  // Also resize unreachable canvas if visible
+  const uRect = uCanvas.getBoundingClientRect();
+  if (uRect.width > 0 && uRect.height > 0) {
+    uRenderer.setSize(uRect.width, uRect.height, false);
+    uCamera.aspect = uRect.width / uRect.height;
+    uCamera.updateProjectionMatrix();
+  }
 }
 window.addEventListener('resize', resizeRenderer);
 
@@ -469,10 +535,147 @@ window.addEventListener('resize', resizeRenderer);
 function animate() {
   requestAnimationFrame(animate);
   renderer.render(scene, camera);
+  uRenderer.render(uScene, uCamera);
 }
+// ── Unreachable blocks 3D view ──────────────────────────────────
+const uCanvas = document.getElementById('unreachable-canvas');
+const uRenderer = new THREE.WebGLRenderer({ canvas: uCanvas, antialias: true, alpha: false });
+uRenderer.setClearColor(0xF5F0E8);
+uRenderer.setPixelRatio(window.devicePixelRatio);
+
+const uScene = new THREE.Scene();
+const uCamera = new THREE.PerspectiveCamera(45, 2, 0.1, 100);
+uCamera.position.set(8, 6, 8);
+uCamera.lookAt(0, 0, 0);
+
+uScene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const uDirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+uDirLight.position.set(5, 10, 7);
+uScene.add(uDirLight);
+
+const uGroup = new THREE.Group();
+uScene.add(uGroup);
+
+let uOrbiting = false, uOrbitStart = {x:0, y:0};
+let uSpherical = {theta: Math.PI/4, phi: Math.PI/4, r: 12};
+let uOrbitCenter = new THREE.Vector3(0, 0, 0);
+
+function uUpdateCamera() {
+    const st = Math.sin(uSpherical.phi);
+    uCamera.position.set(
+        uSpherical.r * st * Math.sin(uSpherical.theta) + uOrbitCenter.x,
+        uSpherical.r * Math.cos(uSpherical.phi) + uOrbitCenter.y,
+        uSpherical.r * st * Math.cos(uSpherical.theta) + uOrbitCenter.z
+    );
+    uCamera.lookAt(uOrbitCenter);
+}
+
+uCanvas.addEventListener('mousedown', e => { uOrbiting = true; uOrbitStart = {x: e.clientX, y: e.clientY}; });
+uCanvas.addEventListener('mousemove', e => {
+    if (!uOrbiting) return;
+    uSpherical.theta -= (e.clientX - uOrbitStart.x) * 0.008;
+    uSpherical.phi = Math.max(0.1, Math.min(Math.PI - 0.1,
+        uSpherical.phi + (e.clientY - uOrbitStart.y) * 0.008));
+    uOrbitStart = {x: e.clientX, y: e.clientY};
+    uUpdateCamera();
+});
+uCanvas.addEventListener('mouseup', () => { uOrbiting = false; });
+uCanvas.addEventListener('mouseleave', () => { uOrbiting = false; });
+uCanvas.addEventListener('wheel', e => {
+    uSpherical.r = Math.max(3, Math.min(30, uSpherical.r + e.deltaY * 0.01));
+    uUpdateCamera();
+    e.preventDefault();
+}, {passive: false});
+uCanvas.addEventListener('touchstart', e => {
+    if (e.touches.length === 1) {
+        uOrbiting = true;
+        uOrbitStart = {x: e.touches[0].clientX, y: e.touches[0].clientY};
+    }
+});
+uCanvas.addEventListener('touchmove', e => {
+    if (!uOrbiting || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    uSpherical.theta -= (t.clientX - uOrbitStart.x) * 0.008;
+    uSpherical.phi = Math.max(0.1, Math.min(Math.PI - 0.1,
+        uSpherical.phi + (t.clientY - uOrbitStart.y) * 0.008));
+    uOrbitStart = {x: t.clientX, y: t.clientY};
+    uUpdateCamera();
+    e.preventDefault();
+}, {passive: false});
+uCanvas.addEventListener('touchend', () => { uOrbiting = false; });
+
+// ── Start rendering (after both canvases are set up) ──
 resizeRenderer();
 updateCamera();
+uUpdateCamera();
 animate();
+
+function updateUnreachableView(blocks) {
+    // Clear existing
+    while (uGroup.children.length) uGroup.remove(uGroup.children[0]);
+
+    if (blocks.length === 0) return;
+
+    // Center orbit on structure orbit center if available, otherwise compute from blocks
+    if (orbitCenter.x !== 0 || orbitCenter.y !== 0 || orbitCenter.z !== 0) {
+        uOrbitCenter.copy(orbitCenter);
+    } else {
+        let sx = 0, sy = 0, sz = 0;
+        blocks.forEach(b => { sx += b.grid_cell.col; sy += b.grid_cell.layer; sz += b.grid_cell.row; });
+        uOrbitCenter.set(sx / blocks.length, sy / blocks.length, sz / blocks.length);
+    }
+    uUpdateCamera();
+
+    blocks.forEach(b => {
+        const color = UNREACHABLE_COLORS[b.reason] || 0x888888;
+        const mat = new THREE.MeshLambertMaterial({ color: color, transparent: true, opacity: 0.9 });
+        const mesh = new THREE.Mesh(boxGeo, mat);
+        mesh.position.set(b.grid_cell.col, b.grid_cell.layer, b.grid_cell.row);
+        uGroup.add(mesh);
+
+        const line = new THREE.LineSegments(edgeGeo,
+            new THREE.LineBasicMaterial({ color: 0x999080 }));
+        line.position.copy(mesh.position);
+        uGroup.add(line);
+    });
+}
+
+function updateUnreachablePanel(blocks) {
+    const list = document.getElementById('unreachable-list');
+    list.innerHTML = '';
+    blocks.forEach(b => {
+        const dotColor = UNREACHABLE_DOT_CSS[b.reason] || '#888';
+        const entry = document.createElement('div');
+        entry.className = 'unreachable-entry';
+        entry.innerHTML =
+            '<span class="reason-dot" style="background:' + dotColor + '"></span>' +
+            '(' + b.grid_cell.row + ', ' + b.grid_cell.col + ', ' + b.grid_cell.layer + ') ' +
+            b.reason + ' — ' + b.nod_attempts + ' nods';
+        list.appendChild(entry);
+    });
+}
+
+function showUnreachable(hasBlocks) {
+    const grid = document.querySelector('.grid');
+    const card = document.getElementById('unreachable-card');
+    const panel = document.getElementById('unreachable-panel');
+    if (hasBlocks) {
+        grid.classList.add('has-unreachable');
+        card.classList.add('visible');
+        panel.classList.add('visible');
+        // Resize the unreachable renderer now that canvas is visible
+        const rect = uCanvas.getBoundingClientRect();
+        if (rect.width > 0) {
+            uRenderer.setSize(rect.width, rect.height, false);
+            uCamera.aspect = rect.width / rect.height;
+            uCamera.updateProjectionMatrix();
+        }
+    } else {
+        grid.classList.remove('has-unreachable');
+        card.classList.remove('visible');
+        panel.classList.remove('visible');
+    }
+}
 
 // ── Event handling ────────────────────────────────────────────────
 function fmt(t) {
@@ -487,6 +690,14 @@ function handleEvent(ev) {
   }
   if (ev.type === 'structure_update') {
     updatePlaced(ev.data.placed_grid);
+    return;
+  }
+
+  if (ev.type === 'unreachable_blocks') {
+    const blocks = ev.data.blocks;
+    showUnreachable(blocks.length > 0);
+    updateUnreachableView(blocks);
+    updateUnreachablePanel(blocks);
     return;
   }
 
