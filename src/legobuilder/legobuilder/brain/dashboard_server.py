@@ -146,7 +146,7 @@ _DASHBOARD_HTML = """\
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>LEGO Builder Dashboard</title>
+<title>Block Builder Dashboard</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -225,7 +225,7 @@ _DASHBOARD_HTML = """\
 </head>
 <body>
 <div class="header">
-  <h1>LEGO Builder Dashboard</h1>
+  <h1>Block Builder Dashboard</h1>
   <div id="conn-status">
     <span class="status-dot unknown"></span> connecting...
   </div>
