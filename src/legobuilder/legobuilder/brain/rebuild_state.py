@@ -89,6 +89,26 @@ def rebuild_placed_grid(
             assigned_cells[cell] = detections[det_idx]
             assigned_dets.add(det_idx)
 
+    # 4b. Remove lower-layer matches where a higher-layer match exists
+    # at the same (r, c) — lower layers are inferred as invisible.
+    rc_max_layer: dict[tuple[int, int], int] = {}
+    for cell in assigned_cells:
+        r, c, layer = cell
+        rc = (r, c)
+        if rc not in rc_max_layer or layer > rc_max_layer[rc]:
+            rc_max_layer[rc] = layer
+
+    cells_to_remove = []
+    for cell in assigned_cells:
+        r, c, layer = cell
+        if layer < rc_max_layer[(r, c)]:
+            cells_to_remove.append(cell)
+
+    for cell in cells_to_remove:
+        det = assigned_cells.pop(cell)
+        det_idx = detections.index(det)
+        assigned_dets.discard(det_idx)
+
     unassigned = [d for i, d in enumerate(detections)
                   if i not in assigned_dets]
 
