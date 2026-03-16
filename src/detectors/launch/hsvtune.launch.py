@@ -18,7 +18,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from detectors.config import FOCUS, EXPOSURE, AUTO_EXPOSURE, \
     GAIN, WHITE_BALANCE, AUTOWHITEBALANCE, BRIGHTNESS, CONTRAST, SATURATION, SHARPNESS, AUTO_FOCUS
 
-CAMERA_TYPE = 'regular'  # depth, regular
+CAMERA_TYPE = 'depth'  # depth, regular
 
 #
 # Generate the Launch Description

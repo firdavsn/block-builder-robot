@@ -387,6 +387,8 @@ GRID_PLACEMENT = True   # If true, specify origin via grid index, else by (x,y)
 
 # Purple HSV range for overhead camera
 OVERHEAD_PURPLE_HSV = np.array([[120, 145], [146, 255], [120, 255]])
+EE_PURPLE_HSV = np.array([[110, 133], [92, 255], [113, 255]])
+CORNER_DETECTION_THRESHOLD = 1.5 * BLOCK_SIZE
 PLACEMENT_PUSH = False
 
 # ── Placement Verification ─────────────────────────────────────

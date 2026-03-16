@@ -36,6 +36,7 @@ from legobuilder.config import (
     JOINT_STATE_BUFFER_DURATION,
     PLACEMENT_GRID_COORDS,
     OVERHEAD_PURPLE_HSV,
+    EE_PURPLE_HSV,
     GRID_CENTER_XY,
     CALIBRATE_Z,
     CALIBRATE_XY,
@@ -46,6 +47,8 @@ from legobuilder.config import (
     PUBLISH_DETECTOR_POINTCLOUDS,
     LOW_COMPUTE_MODE,
     GRIP_CONNECTION_DETECTION,
+    CORNER_DETECTION_THRESHOLD,
+    GRID_PLACEMENT,
 )
 from legobuilder.schemas import Color
 from legobuilder_interfaces.msg import (
@@ -370,6 +373,7 @@ class DetectorNode(Node):
             return
 
         detected_corners = self.detect_base_grid(self.world_map, min_corner_detection=2)
+        # detected_corners = self.detect_base_grid_from_corner(self.world_map)
         level_results = self.detector.perceive_from_worldmap(self.world_map)
         self._apply_grid_correction(detected_corners, level_results)
 
@@ -419,6 +423,7 @@ class DetectorNode(Node):
 
         self.logger.info(f"Detecting base grid...")
         detected_corners = self.detect_base_grid(self._latest_scan_map, min_corner_detection=2)
+        # detected_corners = self.detect_base_grid_from_corner(self._latest_scan_map)
         level_results = self.detector.perceive_from_worldmap(self._latest_scan_map)
         self._apply_grid_correction(detected_corners, level_results)
 
@@ -919,6 +924,320 @@ class DetectorNode(Node):
         )
         self.logger.info(
             f"[detect_base_grid] Grid corners [bl,br,tl,tr]: "
+            f"bl=({grid_corners[0,0]:.4f}, {grid_corners[0,1]:.4f}), "
+            f"br=({grid_corners[1,0]:.4f}, {grid_corners[1,1]:.4f}), "
+            f"tl=({grid_corners[2,0]:.4f}, {grid_corners[2,1]:.4f}), "
+            f"tr=({grid_corners[3,0]:.4f}, {grid_corners[3,1]:.4f})"
+        )
+
+        return grid_corners
+
+    def detect_base_grid_from_corner(self, world_map) -> np.ndarray:
+        """Detect base grid location by finding purple corner blocks.
+
+        Queries base-grid-level voxels, filters for purple hue, clusters
+        into individual blocks, then classifies each as a corner or center
+        purple by distance to expected corner positions. Corners that are
+        close enough to an expected position are used to fit a similarity
+        transform that maps the reference grid to the detected positions.
+
+        Parameters
+        ----------
+        world_map : WorldMap
+            Probabilistic 3D voxel map.
+
+        Returns
+        -------
+        np.ndarray
+            Shape (4, 2) array with [bl, br, tl, tr] world XY coordinates.
+        """
+        import cv2
+        import math
+
+        cfg = world_map.config
+        voxel_res = cfg.voxel_resolution
+
+        # ── (a) Query base-grid-level voxels ──────────────────────────
+        z_level = (BLOCK_SIZE if GRID_PLACEMENT else 0)
+        z_min = z_level - BLOCK_SIZE / 2
+        z_max = z_level + BLOCK_SIZE / 2
+
+        grid_w = MAX_GRID_SIZE["length"] * BLOCK_SIZE
+        grid_h = MAX_GRID_SIZE["width"] * BLOCK_SIZE
+        search_radius = math.sqrt(grid_w**2 + grid_h**2) / 2 + 2 * BLOCK_SIZE
+        cx, cy = GRID_CENTER_XY
+
+        result = world_map.query_region(
+            xy_center=np.array([cx, cy]),
+            radius=search_radius,
+            z_min=z_min,
+            z_max=z_max,
+        )
+        centers = result['centers']
+        colors = result['colors']
+
+        if len(centers) == 0:
+            self.logger.warn(
+                "[detect_base_grid_from_corner] No voxels at base level, "
+                "using fallback"
+            )
+            return PLACEMENT_GRID_COORDS.copy()
+
+        # ── (b) Filter purple voxels by HSV hue ──────────────────────
+        rgb_uint8 = (np.clip(colors, 0, 1) * 255).astype(np.uint8)
+        hsv = cv2.cvtColor(rgb_uint8.reshape(-1, 1, 3), cv2.COLOR_RGB2HSV)
+        hues = hsv[:, 0, 0].astype(np.float32)
+        sats = hsv[:, 0, 1].astype(np.float32)
+        vals = hsv[:, 0, 2].astype(np.float32)
+
+        h_min, h_max = EE_PURPLE_HSV[0]
+        s_min, s_max = EE_PURPLE_HSV[1]
+        v_min, v_max = EE_PURPLE_HSV[2]
+        purple_mask = (
+            (hues >= h_min) & (hues <= h_max)
+            & (sats >= 0) & (sats <= s_max)
+            & (vals >= 0) & (vals <= v_max)
+        )
+
+        # ── Debug: hue histogram ──────────────────────────────────────
+        try:
+            import matplotlib
+            matplotlib.use('Agg')
+            import matplotlib.pyplot as plt
+
+            fig, ax = plt.subplots(figsize=(10, 4))
+            ax.hist(hues, bins=180, range=(0, 180), color='gray', alpha=0.7,
+                    label=f'All voxels (n={len(hues)})')
+            ax.axvline(h_min, color='purple', linestyle='--', linewidth=2,
+                       label=f'h_min={h_min}')
+            ax.axvline(h_max, color='magenta', linestyle='--', linewidth=2,
+                       label=f'h_max={h_max}')
+            ax.set_xlabel('Hue (0-179)')
+            ax.set_ylabel('Count')
+            ax.set_title('Voxel Hue Distribution at Base Grid Level')
+            ax.legend()
+            plt.tight_layout()
+            plt.savefig(
+                '/home/robot/robotws/src/legobuilder/tmp/purple_hue_histogram.png',
+                dpi=150)
+            plt.close(fig)
+            self.logger.info(
+                "[detect_base_grid_from_corner] Hue histogram saved to "
+                "tmp/purple_hue_histogram.png"
+            )
+        except Exception as e:
+            self.logger.warn(
+                f"[detect_base_grid_from_corner] Hue histogram failed: {e}"
+            )
+
+        purple_centers = centers[purple_mask]
+        self.logger.info(
+            f"[detect_base_grid_from_corner] Purple filter: "
+            f"H=[{h_min},{h_max}], {np.sum(purple_mask)} of "
+            f"{len(hues)} voxels passed"
+        )
+        if len(purple_centers) == 0:
+            self.logger.warn(
+                "[detect_base_grid_from_corner] No purple voxels detected, "
+                "using fallback"
+            )
+            return PLACEMENT_GRID_COORDS.copy()
+
+        self.logger.info(
+            f"[detect_base_grid_from_corner] {len(purple_centers)} purple "
+            f"voxels out of {len(centers)} total"
+        )
+
+        # ── (c) Build 2D occupancy mask and find contours ─────────────
+        bx = cfg.workspace_base_xy
+        r_ws = cfg.workspace_outer_radius
+        bounds_min_x = bx[0] - r_ws
+        bounds_min_y = bx[1] - r_ws
+
+        x_min_world = cx - search_radius
+        y_min_world = cy - search_radius
+        nx = int(np.ceil(2 * search_radius / voxel_res))
+        ny = int(np.ceil(2 * search_radius / voxel_res))
+
+        occupancy = np.zeros((ny, nx), dtype=np.uint8)
+        for pc in purple_centers:
+            ix = int(np.floor((pc[0] - x_min_world) / voxel_res))
+            iy = int(np.floor((pc[1] - y_min_world) / voxel_res))
+            if 0 <= ix < nx and 0 <= iy < ny:
+                occupancy[iy, ix] = 255
+
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+        cleaned = cv2.morphologyEx(occupancy, cv2.MORPH_CLOSE, kernel, iterations=3)
+        cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, kernel, iterations=1)
+
+        contours, _ = cv2.findContours(
+            cleaned, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE,
+        )
+        if not contours:
+            self.logger.warn(
+                "[detect_base_grid_from_corner] No contours from purple "
+                "voxels, using fallback"
+            )
+            return PLACEMENT_GRID_COORDS.copy()
+
+        # ── (d) Get centroids of each purple cluster ──────────────────
+        centroids = []
+        for cnt in contours:
+            M = cv2.moments(cnt)
+            if M['m00'] < 1:
+                continue
+            px = M['m10'] / M['m00']
+            py = M['m01'] / M['m00']
+            wx = x_min_world + px * voxel_res
+            wy = y_min_world + py * voxel_res
+            centroids.append(np.array([wx, wy]))
+
+        if not centroids:
+            self.logger.warn(
+                "[detect_base_grid_from_corner] No valid purple block "
+                "centroids, using fallback"
+            )
+            return PLACEMENT_GRID_COORDS.copy()
+
+        self.logger.info(
+            f"[detect_base_grid_from_corner] {len(centroids)} purple block "
+            f"centroids detected"
+        )
+
+        # ── (e) Classify corners vs center purples ────────────────────
+        # For each centroid, find nearest expected corner. If distance
+        # is below threshold, it's a corner block.
+        expected_corners = PLACEMENT_GRID_COORDS  # shape (4, 2): bl, br, tl, tr
+        matched = {}  # corner_idx -> detected_xy
+
+        for centroid in centroids:
+            dists = np.linalg.norm(expected_corners - centroid, axis=1)
+            min_idx = int(np.argmin(dists))
+            min_dist = dists[min_idx]
+
+            if min_dist < CORNER_DETECTION_THRESHOLD:
+                # If this corner already matched, keep the closer one
+                if min_idx not in matched or min_dist < np.linalg.norm(
+                    expected_corners[min_idx] - matched[min_idx]
+                ):
+                    matched[min_idx] = centroid
+
+        corner_labels = ['bl', 'br', 'tl', 'tr']
+        for idx, pos in matched.items():
+            self.logger.info(
+                f"[detect_base_grid_from_corner] Matched {corner_labels[idx]}"
+                f" at ({pos[0]:.4f}, {pos[1]:.4f}), "
+                f"expected ({expected_corners[idx, 0]:.4f}, "
+                f"{expected_corners[idx, 1]:.4f})"
+            )
+
+        # ── (f) Extrapolate full grid from matched corners ────────────
+        n_matched = len(matched)
+        if n_matched == 0:
+            self.logger.warn(
+                "[detect_base_grid_from_corner] No corners matched, "
+                "using fallback"
+            )
+            return PLACEMENT_GRID_COORDS.copy()
+
+        if n_matched == 1:
+            # Single corner: translate all expected corners by offset
+            idx = next(iter(matched))
+            offset = matched[idx] - expected_corners[idx]
+            grid_corners = expected_corners + offset
+            self.logger.info(
+                f"[detect_base_grid_from_corner] 1 corner matched, "
+                f"translating by ({offset[0]:.4f}, {offset[1]:.4f})"
+            )
+        else:
+            # ≥2 corners: fit similarity transform
+            src = np.array([expected_corners[i] for i in matched])
+            dst = np.array([matched[i] for i in matched])
+            M, _ = cv2.estimateAffinePartial2D(
+                src.astype(np.float32).reshape(-1, 1, 2),
+                dst.astype(np.float32).reshape(-1, 1, 2),
+            )
+            if M is not None:
+                pts = expected_corners.astype(np.float32).reshape(-1, 1, 2)
+                transformed = cv2.transform(pts, M)
+                grid_corners = transformed.reshape(-1, 2)
+                self.logger.info(
+                    f"[detect_base_grid_from_corner] {n_matched} corners "
+                    f"matched, fitted similarity transform"
+                )
+            else:
+                # Transform fitting failed, fall back to mean offset
+                offsets = np.array([
+                    matched[i] - expected_corners[i] for i in matched
+                ])
+                mean_offset = offsets.mean(axis=0)
+                grid_corners = expected_corners + mean_offset
+                self.logger.warn(
+                    "[detect_base_grid_from_corner] Similarity transform "
+                    "failed, using mean offset"
+                )
+
+        # ── (g) Debug plot ────────────────────────────────────────────
+        try:
+            import matplotlib
+            matplotlib.use('Agg')
+            import matplotlib.pyplot as plt
+
+            x_extent = [x_min_world, x_min_world + nx * voxel_res]
+            y_extent = [y_min_world, y_min_world + ny * voxel_res]
+
+            fig, axes = plt.subplots(1, 2, figsize=(14, 6))
+
+            # Panel 1: purple occupancy + centroids
+            axes[0].imshow(cleaned, cmap='gray', origin='lower',
+                           extent=[*x_extent, *y_extent])
+            axes[0].set_title('Purple Voxels (cleaned)')
+            axes[0].set_xlabel('X (m)')
+            axes[0].set_ylabel('Y (m)')
+            for c in centroids:
+                axes[0].plot(c[0], c[1], 'rx', markersize=10, markeredgewidth=2)
+            for idx, pos in matched.items():
+                axes[0].plot(pos[0], pos[1], 'go', markersize=12)
+                axes[0].annotate(corner_labels[idx], (pos[0], pos[1]),
+                                 textcoords='offset points', xytext=(5, 5),
+                                 fontsize=9, color='lime')
+            axes[0].legend(['All centroids', 'Matched corners'], fontsize=8)
+
+            # Panel 2: final grid vs reference
+            axes[1].imshow(occupancy, cmap='gray', origin='lower',
+                           extent=[*x_extent, *y_extent], alpha=0.3)
+            axes[1].set_title('Detected vs Reference Grid Corners')
+            axes[1].set_xlabel('X (m)')
+            ref = PLACEMENT_GRID_COORDS
+            for i, lbl in enumerate(corner_labels):
+                axes[1].plot(ref[i, 0], ref[i, 1], 'r+', markersize=14,
+                             markeredgewidth=2)
+                axes[1].plot(grid_corners[i, 0], grid_corners[i, 1], 'go',
+                             markersize=10)
+                axes[1].annotate(lbl, (grid_corners[i, 0], grid_corners[i, 1]),
+                                 textcoords='offset points', xytext=(5, 5),
+                                 fontsize=9, color='lime')
+            axes[1].plot([], [], 'r+', markersize=10, markeredgewidth=2,
+                         label='Reference')
+            axes[1].plot([], [], 'go', markersize=8, label='Detected')
+            axes[1].legend(fontsize=8)
+
+            plt.tight_layout()
+            # plt.savefig('/tmp/detect_base_grid_corner_debug.png', dpi=150)
+            plt.savefig('/home/robot/robotws/src/legobuilder/tmp/detect_base_grid_corner_debug.png', dpi=150)
+            plt.close(fig)
+            self.logger.info(
+                "[detect_base_grid_from_corner] Debug plot saved to "
+                "/tmp/detect_base_grid_corner_debug.png"
+            )
+        except Exception as e:
+            self.logger.warn(
+                f"[detect_base_grid_from_corner] Debug plot failed: {e}"
+            )
+
+        # ── Logging ──────────────────────────────────────────────────
+        self.logger.info(
+            f"[detect_base_grid_from_corner] Grid corners [bl,br,tl,tr]: "
             f"bl=({grid_corners[0,0]:.4f}, {grid_corners[0,1]:.4f}), "
             f"br=({grid_corners[1,0]:.4f}, {grid_corners[1,1]:.4f}), "
             f"tl=({grid_corners[2,0]:.4f}, {grid_corners[2,1]:.4f}), "
