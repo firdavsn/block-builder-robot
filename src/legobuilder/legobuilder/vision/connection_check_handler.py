@@ -65,27 +65,32 @@ def handle_connection_check_request(
         connection_detection=True,
     )
 
-    # Count square contours within radius of the detection position
-    nearby_count = 0
+    # Collect contours within radius of the detection position
+    nearby = []
     for ci in contour_infos:
         if not hasattr(ci, 'center_xy'):
             continue
         dx = ci.center_xy[0] - CONNECTION_DETECTION_POS[0]
         dy = ci.center_xy[1] - CONNECTION_DETECTION_POS[1]
         if (dx * dx + dy * dy) <= CONNECTION_DETECTION_RADIUS ** 2:
-            nearby_count += 1
+            nearby.append(ci)
 
-    response.nearby_count = nearby_count
+    response.nearby_count = len(nearby)
+
+    # When exactly one block detected, report its color
+    if len(nearby) == 1 and hasattr(nearby[0], 'color'):
+        response.detected_color = nearby[0].color.name
 
     # Save annotated image for debugging
     _save_annotated_image(
         overhead_frame_rgb, contour_infos, detector,
-        request_id, nearby_count, logger)
+        request_id, len(nearby), logger)
 
     logger.info(
         f"[PUB detector/connection_check_response]"
         f" id={request_id}"
-        f" nearby_count={nearby_count}"
+        f" nearby_count={len(nearby)}"
+        f" detected_color={response.detected_color!r}"
     )
 
     return response

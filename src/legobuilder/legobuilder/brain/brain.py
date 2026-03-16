@@ -811,6 +811,7 @@ class BrainNode(Node):
         self.pipeline.on_connection_check_response(
             request_id=msg.request_id,
             nearby_count=msg.nearby_count,
+            detected_color=msg.detected_color,
         )
 
     # ── Structure markers ────────────────────────────────────────────

@@ -64,9 +64,6 @@ class ScanResult:
     unassigned: list
     """Detected objects not matched to any grid cell (misplaced blocks)."""
 
-    in_hand_block: Optional[ObjectType]
-    """Type of first unassigned block, available for re-grasping."""
-
     is_mistake: bool = False
     """True if target_cell contains a wrong-color block that must be removed."""
 
@@ -472,21 +469,11 @@ class StructureScanner:
             unassigned_types=unassigned_types,
         )
 
-        # in_hand_block reflects whether chosen target matches an unassigned
-        # block (useful for logging and downstream grasping decisions).
-        unassigned_type_set = {det.obj_type for det in unassigned}
-        in_hand_block = (
-            block_type
-            if block_type is not None and block_type in unassigned_type_set
-            else None
-        )
-
         result = ScanResult(
             placed_grid=placed_grid,
             target_cell=target_cell,
             block_type=block_type,
             unassigned=unassigned,
-            in_hand_block=in_hand_block,
             is_mistake=is_mistake,
         )
 

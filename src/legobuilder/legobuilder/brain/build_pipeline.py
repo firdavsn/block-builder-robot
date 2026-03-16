@@ -17,7 +17,7 @@ from legobuilder.brain.block_structure import (
     BlockStructure, is_point_reachable, _make_virtual_object,
 )
 from legobuilder.brain.ros_bridge import apply_ik_solutions
-from legobuilder.schemas import ObjectType, Object
+from legobuilder.schemas import ObjectType, Object, Color
 
 from legobuilder.config import (
     Q_READY,
@@ -161,7 +161,6 @@ class BuildPipeline:
         # Scan-driven state
         self._next_target_cell: tuple | None = None
         self._next_block_type: ObjectType | None = None
-        self._in_hand_block: ObjectType | None = None
         self._scan_unassigned: list | None = None
         self._has_done_initial_scan: bool = False
         self._detected_pile: list | None = None
@@ -386,7 +385,6 @@ class BuildPipeline:
 
         self._next_target_cell = result.target_cell
         self._next_block_type = result.block_type
-        self._in_hand_block = result.in_hand_block
         self._scan_unassigned = result.unassigned
         self._precompute_manager.target_cell = result.target_cell
         self._precompute_manager.block_type = result.block_type
@@ -682,6 +680,20 @@ class BuildPipeline:
             self._scanner.start_scan(
                 on_result=self._on_scan_result,
             )
+        elif self._build_phase == 'grip_recovery':
+            self._pickup_context = None
+            self.executing_trajectory = False
+            if self._scanner is not None:
+                self._build_phase = 'scan'
+                self.logger.info(
+                    "Grip recovery complete, triggering rescan"
+                )
+                self._scanner.start_scan(
+                    on_result=self._on_scan_result,
+                )
+            else:
+                self._build_phase = None
+                self.process_next_object()
         else:
             self.process_next_object()
 
@@ -1034,7 +1046,9 @@ class BuildPipeline:
             )
             self.proceed_to_approach()
 
-    def on_connection_check_response(self, request_id, nearby_count):
+    def on_connection_check_response(
+        self, request_id, nearby_count, detected_color='',
+    ):
         """Handle a connection check response from the detector.
 
         Arguments
@@ -1043,6 +1057,8 @@ class BuildPipeline:
             Correlation ID from the request.
         nearby_count : int
             Number of blocks detected near the connection position.
+        detected_color : str
+            Color name of the detected block (when nearby_count == 1).
         """
         if request_id != self._pending_connection_check_id:
             return
@@ -1054,12 +1070,38 @@ class BuildPipeline:
 
         self.logger.info(
             f"Connection check: {nearby_count} block(s) near gripper"
+            f", detected_color={detected_color!r}"
         )
 
-        if nearby_count > 1:
+        if nearby_count != 1:
+            self.logger.info(
+                f"Connection check failed: expected 1 block, got {nearby_count}"
+            )
             self._complete_connection_drop()
-        else:
-            self.proceed_to_approach()
+            return
+
+        # Verify the detected block color matches the expected type
+        if detected_color and self._next_block_type is not None:
+            try:
+                detected_type = ObjectType.block_from_color(
+                    Color.from_str(detected_color))
+            except (ValueError, KeyError):
+                self.logger.warn(
+                    f"Connection check: unrecognized color {detected_color!r}"
+                    ", proceeding to approach"
+                )
+                self.proceed_to_approach()
+                return
+
+            if detected_type != self._next_block_type:
+                self.logger.info(
+                    f"Connection check failed: detected {detected_type.name}"
+                    f" but expected {self._next_block_type.name}"
+                )
+                self._complete_connection_drop()
+                return
+
+        self.proceed_to_approach()
 
     def _on_connection_detection_timeout(self) -> None:
         """Handle timeout waiting for connection check response — proceed (fail-open)."""
@@ -1243,7 +1285,7 @@ class BuildPipeline:
         ---------
         result : ScanResult
             Contains placed_grid, target_cell, block_type,
-            unassigned, in_hand_block, and is_mistake.
+            unassigned, and is_mistake.
         """
         # Write rebuilt state back to structure
         self.structure.placed_grid = result.placed_grid
@@ -1274,7 +1316,6 @@ class BuildPipeline:
         # Store target for grasp planning
         self._next_target_cell = result.target_cell
         self._next_block_type = result.block_type
-        self._in_hand_block = result.in_hand_block
         self._scan_unassigned = result.unassigned
         self._build_phase = None
         self._emit_phase('idle', detail='scan_complete')
@@ -1583,6 +1624,9 @@ class BuildPipeline:
             self._connection_detection_timer.cancel()
             self._destroy_timer(self._connection_detection_timer)
             self._connection_detection_timer = None
+        self._next_target_cell = None
+        self._next_block_type = None
+        self._scan_unassigned = None
         if self._scanner is not None and self._scanner.is_active:
             self._scanner.reset()
         self._cancel_idle_scan()
@@ -1637,6 +1681,7 @@ class BuildPipeline:
             # Scan was in progress — just cancel and recover
             pass
         self.clear_build_state()
+        self._build_phase = 'grip_recovery'
 
         recovery_states = self._build_recovery_states(current_q)
         self._publish_trajectory(
