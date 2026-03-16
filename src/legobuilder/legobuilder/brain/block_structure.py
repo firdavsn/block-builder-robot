@@ -993,8 +993,11 @@ class BlockStructure:
         pickup_roll = -obj.angle if obj.angle is not None else 0.0
 
         # pickup_roll = self.compute_pickup_roll(obj, detected_objects)
-
-        connected_directions = self.get_connected_directions(obj)
+        
+        if p_pick[0] > PILE_X_MIN:
+            connected_directions = self.get_connected_directions(obj)
+        else:
+            connected_directions = self.get_connected_directions_grid(obj)
         if blocks_attached == 1:
             self.logger.debug(
                 f"Block at ({row}, {col}, {layer}) has one attached block, "
@@ -1093,26 +1096,26 @@ class BlockStructure:
 
         return obj, states, context
 
-    # def get_connected_directions(self, obj: Object) -> Direction | None:
-    #     connected_directions = set()
+    def get_connected_directions_grid(self, obj: Object) -> Direction | None:
+        connected_directions = set()
 
-    #     for (x, y, z) in obj.face_conns_xyzs:
-    #         # Get closest angles to side 
-    #         side_xy = np.array([x, y])
+        for (x, y, z) in obj.face_conns_xyzs:
+            # Get closest angles to side 
+            side_xy = np.array([x, y])
 
-    #         dx = side_xy[0] - obj.center_xyz[0]
-    #         dy = side_xy[1] - obj.center_xyz[1]
-    #         direction = None
-    #         if abs(dy) > abs(dx):
-    #             direction = Direction.ABOVE if dy > 0 else Direction.BELOW
-    #         else:
-    #             direction = Direction.RIGHT if dx > 0 else Direction.LEFT
+            dx = side_xy[0] - obj.center_xyz[0]
+            dy = side_xy[1] - obj.center_xyz[1]
+            direction = None
+            if abs(dy) > abs(dx):
+                direction = Direction.ABOVE if dy > 0 else Direction.BELOW
+            else:
+                direction = Direction.RIGHT if dx > 0 else Direction.LEFT
             
-    #         if direction:
-    #             # self.logger.info(f'Determined {direction} is connected to the block')
-    #             connected_directions.add(direction)
+            if direction:
+                # self.logger.info(f'Determined {direction} is connected to the block')
+                connected_directions.add(direction)
 
-    #     return connected_directions
+        return connected_directions
     
     def get_connected_directions(self, obj: Object) -> Direction | None:
         connected_directions = set()
