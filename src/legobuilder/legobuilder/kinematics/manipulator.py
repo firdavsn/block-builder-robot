@@ -766,7 +766,7 @@ class ManipulatorNode(Node):
             if cmd_delta > JERK_THRESHOLD_RAD:
                 self._jerk_bad_count += 1
                 self._jerk_latest_target = q.copy()
-                self.logger.warn(
+                self.logger.info(
                     f"[JERK PREVENTION] Suppressed command "
                     f"(delta={cmd_delta:.3f} rad, "
                     f"streak={self._jerk_bad_count}/"

@@ -1329,19 +1329,21 @@ class BuildPipeline:
                     angle=self.structure.roll,
                 ))
 
-        # pickup_roll = self.structure.compute_pickup_roll(
-        #     virtual_obj, neighbor_detections, alternate_grip_convention=True
-        # )
-        actual_obj = None
-        min_dist = float('inf')
-        for obj in self.structure.detected_grid_objects:
-            dist = np.linalg.norm(obj.center_xyz - virtual_obj.center_xyz)
-            if dist < min_dist:
-                actual_obj = obj
-                min_dist = dist
         pickup_roll = self.structure.compute_pickup_roll(
-            actual_obj, self.detected_grid_objects, alternate_grip_convention=True
+            virtual_obj, neighbor_detections, alternate_grip_convention=True
         )
+        # actual_obj = None
+        # min_dist = float('inf')
+        # for obj in self.structure.detected_grid_objects:
+        #     arr1 = np.array(obj.center_xyz)
+        #     arr2 = np.array(virtual_obj.center_xyz)
+        #     dist = np.linalg.norm(arr1 - arr2)
+        #     if dist < min_dist:
+        #         actual_obj = obj
+        #         min_dist = dist
+        # pickup_roll = self.structure.compute_pickup_roll(
+        #     actual_obj, self.structure.detected_grid_objects, alternate_grip_convention=True
+        # )
 
         pick_o = np.array([PICK_TILT, pickup_roll])
 

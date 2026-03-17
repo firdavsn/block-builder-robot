@@ -85,16 +85,9 @@ CATKIN_IGNORE
 
 .env
 .vscode/
-data/rosbags/
-.claude/
-CLAUDE.md
-.planning*
 depth-anything-3/*
 uv.lock
 data/runtime_grip_depths/grip_check_*
 unused_*
-planning.zip
 misc/
-src/legobuilder/tmp
 build_flow.md
-.planning/

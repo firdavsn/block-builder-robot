@@ -233,7 +233,7 @@ STRIP_DIMS = {
 }
 
 # ── Vision / Detection Settings ─────────────────────────────────────
-HSV_PRESET = 'night_2'
+HSV_PRESET = 'day'
 HSV_LIMITS = HSV_PRESETS[HSV_PRESET]
 EE_CAM_HSV_LIMITS = HSV_PRESETS['depth_camera']
 
@@ -470,7 +470,7 @@ TEST_GRIPPER_EFFORT = -1.0  # Nm, constant closing effort (CALIBRATE)
 
 # ── Calibration ────────────────────────────────────────────
 CALIBRATE_Z = False # Whether to produce a z error map before building structure
-CALIBRATE_XY = True # Whether to produce an xy error map before building structure
+CALIBRATE_XY = False # Whether to produce an xy error map before building structure
 USE_EXISTING_XY_CALIBRATIONS = True  # If CALIBRATE_XY is False, load xy_calibrations.csv instead of offsets_default.csv
 USE_EXISTING_Z_CALIBRATIONS = False   # If CALIBRATE_Z is False, load z_calibration.csv on startup
 CALIBRATE_GRID_COORDS = False        # detect grid corners from overhead camera at startup
@@ -505,7 +505,7 @@ for (_x, _y)in _xy_steps:
             (p, np.array([_xy_tilt, grip_check_roll(p)]))
         )
         
-CALIBRATE_MOVE_DURATION = 4.0      # seconds for arm movements
+CALIBRATE_MOVE_DURATION = 3.0      # seconds for arm movements
 CALIBRATE_WAIT_DURATION = 2.0      # seconds to dwell at scan position
 CALIBRATE_SAFE_HEIGHT = 0.25       # meters — intermediate Z to lift to between moves
 
