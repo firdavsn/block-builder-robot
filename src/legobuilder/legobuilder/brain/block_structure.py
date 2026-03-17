@@ -30,6 +30,7 @@ from legobuilder.config import (
     PLACEMENT_GRID_COORDS,
     GRID_PLACEMENT,
     PLACEMENT_PUSH,
+    FLOATING_PUSH_DISTANCE,
     BLOCK_TOP_OFFSET,
     PICK_Z,
     PICK_TILT,
@@ -733,6 +734,53 @@ class BlockStructure:
                     faces.add(label)
         return faces
 
+    def is_block_floating(self, row: int, col: int, layer: int) -> bool:
+        """Return True if the block has no support directly below it."""
+        if layer <= 1:
+            return False
+        return self.placed_grid[row, col, layer - 1] == 0
+
+    def _compute_floating_push_direction(
+        self, row: int, col: int, layer: int,
+    ) -> Optional[np.ndarray]:
+        """Compute horizontal push direction toward same-layer neighbors.
+
+        Sums unit vectors toward each occupied horizontal neighbor,
+        normalizes, and rotates by the structure's yaw.  Returns None
+        if there are no horizontal mating faces or opposing faces cancel.
+        """
+        mating = self.get_horizontal_mating_faces(
+            row, col, layer, use_placed_grid=True,
+        )
+        if not mating:
+            return None
+
+        # col -> x, row -> y (matching get_world_position convention)
+        face_to_dir = {
+            'col+': np.array([1.0, 0.0]),
+            'col-': np.array([-1.0, 0.0]),
+            'row+': np.array([0.0, 1.0]),
+            'row-': np.array([0.0, -1.0]),
+        }
+
+        push_local = np.zeros(2)
+        for face in mating:
+            push_local += face_to_dir[face]
+
+        norm = np.linalg.norm(push_local)
+        if norm < 1e-6:
+            return None  # opposing faces cancel out
+        push_local /= norm
+
+        # Rotate by structure yaw
+        c, s = np.cos(self.roll), np.sin(self.roll)
+        push_world = np.array([
+            c * push_local[0] - s * push_local[1],
+            s * push_local[0] + c * push_local[1],
+            0.0,
+        ])
+        return push_world
+
     def compute_placement_roll(
         self, mating_faces: set, grip_roll: float,
     ) -> float:
@@ -908,8 +956,8 @@ class BlockStructure:
         
         # Indices 0,1 correspond to the faces the gripper jaws grip
         # at base_roll.  When they are obstructed, rotate by pi/2.
-        if worst_face_idx in (2, 3):
-        # if worst_face_idx in (0, 1):
+        # if worst_face_idx in (2, 3):
+        if worst_face_idx in (0, 1):
             return wrap_roll(base_roll + pi / 2)
         return base_roll
 
@@ -1265,7 +1313,8 @@ class BlockStructure:
         list[TrajectoryState]
             Three or four waypoints for the place phase.
         """
-        p_place = self.get_world_position(row, col, layer) 
+        p_place = self.get_world_position(row, col, layer)
+        # p_place = self.get_world_position(row, col, layer) + np.array([0, 0, PICK_Z])
 
         if len(self.get_horizontal_mating_faces(row, col, layer, use_placed_grid=True)) > 1:
             self.logger.info(
@@ -1308,8 +1357,18 @@ class BlockStructure:
                 # 2. Retreat back to original place position
                 deepcopy(descend_state)
             ]
-        else: 
+        else:
             connect_states = []
+
+        # Connecting block: push horizontally into mating faces for magnetic contact
+        if len(self.get_horizontal_mating_faces(row, col, layer, use_placed_grid=True)) >= 1:
+            push_dir = self._compute_floating_push_direction(row, col, layer)
+            if push_dir is not None:
+                self.logger.info(
+                    f"Floating block at ({row},{col},{layer}): "
+                    f"pushing {FLOATING_PUSH_DISTANCE}m toward mating faces"
+                )
+                descend_state.final_state.p += push_dir * FLOATING_PUSH_DISTANCE
 
         retreat_states = [
             TrajectoryState(

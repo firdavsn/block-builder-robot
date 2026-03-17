@@ -377,6 +377,14 @@ PLACEMENT_GRID_COORDS = np.array([
     [0.362, 0.525],   # tl
     [0.563, 0.525],   # tr
 ])
+
+# PLACEMENT_GRID_COORDS = np.array([
+#     [0.354 - BLOCK_SIZE / 2, 0.352 - BLOCK_SIZE / 2],   # bl
+#     [0.532 + BLOCK_SIZE / 2, 0.352 - BLOCK_SIZE / 2],   # br
+#     [0.354 - BLOCK_SIZE / 2, 0.527 + BLOCK_SIZE / 2],   # tl
+#     [0.532 + BLOCK_SIZE / 2, 0.527 + BLOCK_SIZE / 2],   # tr
+# ])
+
 GRID_CENTER_XY = (
     sum(c[0] for c in PLACEMENT_GRID_COORDS) / len(PLACEMENT_GRID_COORDS),
     sum(c[1] for c in PLACEMENT_GRID_COORDS) / len(PLACEMENT_GRID_COORDS),
@@ -390,6 +398,7 @@ OVERHEAD_PURPLE_HSV = np.array([[120, 145], [146, 255], [120, 255]])
 EE_PURPLE_HSV = np.array([[110, 133], [92, 255], [113, 255]])
 CORNER_DETECTION_THRESHOLD = 1.5 * BLOCK_SIZE
 PLACEMENT_PUSH = False
+FLOATING_PUSH_DISTANCE = 0.000  # meters — horizontal push for floating blocks
 
 # ── Placement Verification ─────────────────────────────────────
 SHOW_LEVEL_SEGMENTATIONS_VISUALIZATION = False
@@ -404,11 +413,11 @@ MAX_PLACEMENT_VERIFY_RETRIES = 2
 MAX_VERIFY_GRIP_RETRIES = 2             # max recovery grasp retries on grip failure
 VERIFY_MOVE_DURATION = 2.0              # seconds for verification movements
 ORBIT_SCAN_POSITIONS = 3
-ORBIT_SCAN_RADIUS = 0.03             # m lateral offset from target
+ORBIT_SCAN_RADIUS = 0.00             # m lateral offset from target
 ORBIT_SCAN_HEIGHT = 0.50              # m above target for orbit viewpoints
 ORBIT_SCAN_DWELL_TIME = 1.0            # seconds at each orbit position
 VERIFY_SCAN_TILT = -3 * pi / 4         # tilt that makes EE camera face straight down
-VERIFY_SCAN_SOURCE = 1  # 0 = accumulated worldmap, 1 = latest scan worldmap
+VERIFY_SCAN_SOURCE = 1 # 0 = accumulated worldmap, 1 = latest scan worldmap
 VERIFY_TARGET_CENTERED = False  # True = scan/orbit around target block, False = grid center
 ENABLE_IK_PRECOMPUTE = True  # Speculative IK for next queued object
 EE_DEPTH_SCAN = True  # end-effector depth camera world mapping
@@ -449,14 +458,20 @@ TEST_GRIPPER_EFFORT = -1.0  # Nm, constant closing effort (CALIBRATE)
 CALIBRATE_Z = False # Whether to produce a z error map before building structure
 CALIBRATE_XY = False # Whether to produce an xy error map before building structure
 USE_EXISTING_XY_CALIBRATIONS = True  # If CALIBRATE_XY is False, load xy_calibrations.csv instead of offsets_default.csv
+USE_EXISTING_Z_CALIBRATIONS = False   # If CALIBRATE_Z is False, load z_calibration.csv on startup
 CALIBRATE_GRID_COORDS = False        # detect grid corners from overhead camera at startup
 
 # XY-calibration grid: sweep X and Y across the reachable workspace at a
 # fixed safe height with the wrist pointing straight down.
 CALIBRATE_XY_POSES = []
-_xy_height = 0.05                       # fixed z for all xy-cal poses
+_xy_height = 0.08                       # fixed z for all xy-cal poses
 _xy_tilt = -3 / 4 * pi                  # EE camera facing straight down
 _xy_steps = [
+    (0.362, 0.324),   # bl
+    (0.563, 0.324),   # br
+    (0.362, 0.525),   # tl
+    (0.563, 0.525),   # tr
+    (0.4625, 0.4245),  # middle
     (0.3, 0.3),
     (0.3, 0.5),
     (0.6, 0.3),
@@ -488,7 +503,7 @@ _layers = 2     # number of z-height layers to sample
 _samples = 4
 # number of radial (y) positions per layer
 _p0 = np.array([0.764, 0.45, 0.05]) # starting pos: arm is right in front of base motor
-_dp = (0.66 - 0.37) / (_samples - 1) # step size in y to sweep from near (0.37m) to far reach (0.66m)
+_dp = (0.6 - 0.37) / (_samples - 1) # step size in y to sweep from near (0.37m) to far reach (0.66m)
 _dh = 0.1 # each layer is _dh m higher than previous
 for _i in range(_layers):
     for _j in range(_samples):
@@ -597,6 +612,10 @@ class WorldMapConfig:
     workspace_z_max: float = 0.4
 
     log_odds_prior: float = 0
+    # log_odds_hit: float = 0.8
+    # log_odds_miss: float = -0.8
+    # log_odds_max: float = 4.0
+    # log_odds_min: float = -4.0
     log_odds_hit: float = 4.0
     log_odds_miss: float = -0.2
     log_odds_max: float = float('inf')
@@ -609,7 +628,7 @@ class WorldMapConfig:
 
     prune_interval: int = 10
 
-    confidence_threshold: float = 0.0 # log-odds threshold for queries and frustum miss (probability 50%)
+    confidence_threshold: float = 1.5 # log-odds threshold for queries and frustum miss (requires ~3 consistent hits)
 
     publish_every_n_scans: int = 1
 
