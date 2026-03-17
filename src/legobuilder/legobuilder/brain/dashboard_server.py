@@ -25,6 +25,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 _clients: list[asyncio.Queue] = []
 _recent_events: deque = deque(maxlen=200)
 _shutdown_event: asyncio.Event = asyncio.Event()
+_latest_structure: dict | None = None
 
 
 def _notify_shutdown():
@@ -40,9 +41,11 @@ def _notify_shutdown():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Initialize and tear down server state."""
+    global _latest_structure
     _clients.clear()
     _recent_events.clear()
     _shutdown_event.clear()
+    _latest_structure = None
 
     # Install signal handlers so SSE connections drop before uvicorn
     # tries to drain them (avoids the shutdown deadlock).
@@ -83,7 +86,12 @@ def health():
 @app.post("/events")
 async def receive_event(request: Request):
     """Receive an event from the brain node and fan out to SSE clients."""
+    global _latest_structure
     event = await request.json()
+    if event.get('type') == 'structure':
+        _latest_structure = event
+    elif event.get('type') == 'structure_update' and _latest_structure is not None:
+        _latest_structure['data']['placed_grid'] = event['data']['placed_grid']
     _recent_events.append(event)
     for q in _clients:
         try:
@@ -96,7 +104,11 @@ async def receive_event(request: Request):
 @app.get("/snapshot")
 def snapshot():
     """Return recent events for late-joining browsers."""
-    return JSONResponse(content=list(_recent_events))
+    events = list(_recent_events)
+    if _latest_structure is not None:
+        events = [e for e in events if e.get('type') != 'structure']
+        events.insert(0, _latest_structure)
+    return JSONResponse(content=events)
 
 
 @app.get("/events/stream")
@@ -243,6 +255,23 @@ _DASHBOARD_HTML = """\
     display: inline-block; margin-right: 6px;
     vertical-align: middle;
   }
+  .toggle-wrap {
+    display: flex; align-items: center; gap: 6px; font-size: 0.75rem; color: #8C8272;
+  }
+  .toggle-switch {
+    position: relative; width: 36px; height: 20px; cursor: pointer;
+  }
+  .toggle-switch input { display: none; }
+  .toggle-slider {
+    position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    background: #D9D0C1; border-radius: 10px; transition: 0.2s;
+  }
+  .toggle-slider::before {
+    content: ''; position: absolute; width: 16px; height: 16px;
+    left: 2px; bottom: 2px; background: #fff; border-radius: 50%; transition: 0.2s;
+  }
+  .toggle-switch input:checked + .toggle-slider { background: #1f6feb; }
+  .toggle-switch input:checked + .toggle-slider::before { transform: translateX(16px); }
 </style>
 </head>
 <body>
@@ -255,7 +284,16 @@ _DASHBOARD_HTML = """\
 
 <div class="grid">
   <div class="card top-row">
-    <h2>Block Structure</h2>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <h2 style="margin-bottom:0;">Block Structure</h2>
+      <div class="toggle-wrap">
+        <span>Show Full</span>
+        <label class="toggle-switch">
+          <input type="checkbox" id="toggle-full-structure">
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
+    </div>
     <canvas id="three-canvas"></canvas>
     <div class="structure-stats">
       <span id="struct-info">Waiting for structure data...</span>
@@ -440,6 +478,7 @@ scene.add(targetGroup);
 scene.add(placedGroup);
 scene.add(flashGroup);
 let currentTarget = null; // {row, col, layer}
+let showFullStructure = false;
 
 const boxGeo = new THREE.BoxGeometry(0.9, 0.9, 0.9);
 const edgeGeo = new THREE.EdgesGeometry(boxGeo);
@@ -532,7 +571,21 @@ function buildScene(block_grid, placed_grid) {
 
         const pVal = placed_grid[r][c][l];
 
-        if (pVal !== 0) {
+        if (showFullStructure) {
+          // Show Full mode: all target blocks as solid cubes
+          if (pVal !== 0) placedCount++;
+          const color = BLOCK_COLORS[val] || 0xcccccc;
+          const mat = new THREE.MeshLambertMaterial({
+            color: color, transparent: true, opacity: 0.9
+          });
+          const mesh = new THREE.Mesh(boxGeo, mat);
+          mesh.position.set(-c, l, r);
+          placedGroup.add(mesh);
+          const line = new THREE.LineSegments(edgeGeo,
+            new THREE.LineBasicMaterial({ color: 0x999080 }));
+          line.position.copy(mesh.position);
+          placedGroup.add(line);
+        } else if (pVal !== 0) {
           // Placed: solid cube — show actual placed color
           placedCount++;
           const pColor = BLOCK_COLORS[pVal] || 0xcccccc;
@@ -575,6 +628,7 @@ function updatePlaced(placed_grid) {
 
 function updateFlash() {
   while (flashGroup.children.length) flashGroup.remove(flashGroup.children[0]);
+  if (showFullStructure) return;
   if (!currentTarget || !blockGrid) return;
   const {row, col, layer} = currentTarget;
   if (row >= blockGrid.length || col >= blockGrid[0].length || layer >= blockGrid[0][0].length) return;
@@ -865,6 +919,11 @@ function connect() {
   };
 }
 connect();
+
+document.getElementById('toggle-full-structure').addEventListener('change', function() {
+  showFullStructure = this.checked;
+  if (blockGrid && placedGrid) buildScene(blockGrid, placedGrid);
+});
 </script>
 </body>
 </html>
