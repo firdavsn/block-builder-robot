@@ -713,7 +713,7 @@ class Detector:
             angle_deg = np.degrees(contour_info.angle)
             cv2.putText(
                 frame,
-                f"({center_xy[0]:.2f}, {center_xy[1]:.2f}),"
+                f"({center_xy[0]:.3f}, {center_xy[1]:.3f}),"
                 f" {angle_deg:.1f} deg",
                 (ur - 60, vr - 20),
                 cv2.FONT_HERSHEY_SIMPLEX, 1.2,

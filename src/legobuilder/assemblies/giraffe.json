@@ -1,0 +1,49 @@
+{
+  "metadata": { 
+    "version": "1.0", 
+    "title": "Giraffe Block Assembly Instructions", 
+    "description": "Instructions for block assembler robot to build 3D structures", 
+    "gridSize": { "length": 6, "width": 6, "height": 6 }
+  },
+  "blocks": [
+    { "id": 0, "color": "green", "position": { "x": 0, "y": 0, "z": 1 } },
+    { "id": 1, "color": "green", "position": { "x": 1, "y": 0, "z": 1 } },
+    { "id": 2, "color": "green", "position": { "x": 2, "y": 0, "z": 1 } },
+    { "id": 3, "color": "green", "position": { "x": 3, "y": 0, "z": 1 } },
+    { "id": 4, "color": "green", "position": { "x": 4, "y": 0, "z": 1 } },
+    { "id": 5, "color": "green", "position": { "x": 5, "y": 0, "z": 1 } },
+    { "id": 5, "color": "green", "position": { "x": 6, "y": 0, "z": 1 } },
+
+    { "id": 6, "color": "yellow", "position": { "x": 0, "y": 1, "z": 2 } },
+    { "id": 7, "color": "yellow", "position": { "x": 1, "y": 1, "z": 2 } },
+    { "id": 8, "color": "yellow", "position": { "x": 2, "y": 1, "z": 2 } },
+    { "id": 9, "color": "yellow", "position": { "x": 3, "y": 1, "z": 2 } },
+    { "id": 10, "color": "yellow", "position": { "x": 4, "y": 1, "z": 2 } },
+    { "id": 11, "color": "yellow", "position": { "x": 5, "y": 1, "z": 2 } },
+    { "id": 12, "color": "yellow", "position": { "x": 6, "y": 1, "z": 2 } },
+
+    { "id": 13, "color": "brown", "position": { "x": 0, "y": 2, "z": 3 } },
+    { "id": 14, "color": "brown", "position": { "x": 1, "y": 2, "z": 3 } },
+    { "id": 15, "color": "brown", "position": { "x": 2, "y": 2, "z": 3 } },
+    { "id": 16, "color": "brown", "position": { "x": 3, "y": 2, "z": 3 } },
+    { "id": 17, "color": "brown", "position": { "x": 4, "y": 2, "z": 3 } },
+    { "id": 18, "color": "brown", "position": { "x": 5, "y": 2, "z": 3 } },
+    { "id": 19, "color": "brown", "position": { "x": 6, "y": 2, "z": 3 } },
+
+    { "id": 20, "color": "orange", "position": { "x": 0, "y": 3, "z": 4 } },
+    { "id": 21, "color": "orange", "position": { "x": 1, "y": 3, "z": 4 } },
+    { "id": 22, "color": "orange", "position": { "x": 2, "y": 3, "z": 4 } },
+    { "id": 23, "color": "orange", "position": { "x": 3, "y": 3, "z": 4 } },
+    { "id": 24, "color": "orange", "position": { "x": 4, "y": 3, "z": 4 } },
+    { "id": 25, "color": "orange", "position": { "x": 5, "y": 3, "z": 4 } },
+    { "id": 26, "color": "orange", "position": { "x": 6, "y": 3, "z": 4 } },
+
+    { "id": 27, "color": "red", "position": { "x": 0, "y": 4, "z": 5 } },
+    { "id": 28, "color": "red", "position": { "x": 1, "y": 4, "z": 5 } },
+    { "id": 29, "color": "red", "position": { "x": 2, "y": 4, "z": 5 } },
+    { "id": 30, "color": "red", "position": { "x": 3, "y": 4, "z": 5 } },
+    { "id": 31, "color": "red", "position": { "x": 4, "y": 4, "z": 5 } },
+    { "id": 32, "color": "red", "position": { "x": 5, "y": 4, "z": 5 } },
+    { "id": 33, "color": "red", "position": { "x": 6, "y": 4, "z": 5 } }
+  ]
+}
