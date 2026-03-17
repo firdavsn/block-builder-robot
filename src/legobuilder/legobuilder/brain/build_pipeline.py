@@ -430,8 +430,10 @@ class BuildPipeline:
                 self._mark_idle()
                 return
 
-            # Let nod gesture complete before starting a pickup
+            # Let idle gesture cycle complete before starting a pickup
             if self._gesture_manager.state in (
+                self._gesture_manager.MOVE_TO_SCAN,
+                self._gesture_manager.SCANNING,
                 self._gesture_manager.MOVE_TO_NOD,
                 self._gesture_manager.NODDING,
                 self._gesture_manager.POST_NOD_PAUSE,
