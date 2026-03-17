@@ -74,6 +74,7 @@ class GestureManager:
         unreachable_tracker=None,
         structure=None,
         on_nod_complete_callback: Optional[Callable] = None,
+        post_event_fn: Optional[Callable] = None,
     ):
         self._publish_trajectory = publish_trajectory_fn
         self._create_timer = create_timer_fn
@@ -85,11 +86,28 @@ class GestureManager:
         self._unreachable_tracker = unreachable_tracker
         self._structure = structure
         self._on_nod_complete_callback = on_nod_complete_callback
+        self._post_event = post_event_fn
 
         self._state: str = self.INACTIVE
         self._timer = None
         self._nod_target_cell = None
         self._has_pickable_block = False
+
+    def _emit(self, event_type: str, data: dict) -> None:
+        """Post an event to the dashboard server."""
+        if self._post_event is None:
+            return
+        self._post_event({
+            'type': event_type,
+            'source': 'gestures',
+            'data': data,
+            'timestamp': self._get_t(),
+        })
+
+    def _set_state(self, new_state: str, detail: str = '') -> None:
+        """Update state and emit a dashboard event."""
+        self._state = new_state
+        self._emit('state_change', {'state': new_state, 'detail': detail})
 
     # ── Public API ────────────────────────────────────────────────────
 
@@ -119,7 +137,7 @@ class GestureManager:
         self._cancel_all_timers()
         if self._scanner is not None and self._scanner.is_active:
             self._scanner.reset()
-        self._state = self.INACTIVE
+        self._set_state(self.INACTIVE)
         self._nod_target_cell = None
         self._has_pickable_block = False
 
@@ -136,7 +154,7 @@ class GestureManager:
             )
         ]
         self._publish_trajectory(states, TrajectoryCommandMsg.COMMAND_REPLACE)
-        self._state = self.MOVE_TO_SCAN
+        self._set_state(self.MOVE_TO_SCAN)
         self._set_timer(self._IDLE_MOVE_DURATION, self._on_at_scan_pose)
 
     def _on_at_scan_pose(self) -> None:
@@ -144,7 +162,7 @@ class GestureManager:
         self._cancel_all_timers()
         if self._state != self.MOVE_TO_SCAN:
             return  # stale callback guard
-        self._state = self.SCANNING
+        self._set_state(self.SCANNING)
         self.logger.info("GestureManager: at scan pose, starting scan")
         self._scanner.start_scan(
             on_result=self._on_scan_result,
@@ -188,7 +206,7 @@ class GestureManager:
             )
         ]
         self._publish_trajectory(states, TrajectoryCommandMsg.COMMAND_REPLACE)
-        self._state = self.MOVE_TO_CHOMP
+        self._set_state(self.MOVE_TO_CHOMP)
         self._set_timer(self._IDLE_MOVE_DURATION, self._on_at_chomp_pose)
 
     def _on_at_chomp_pose(self) -> None:
@@ -196,7 +214,7 @@ class GestureManager:
         self._cancel_all_timers()
         if self._state != self.MOVE_TO_CHOMP:
             return  # stale callback guard
-        self._state = self.CHOMPING
+        self._set_state(self.CHOMPING)
         self.logger.info("GestureManager: at chomp pose, starting burst")
         burst = self._build_chomp_burst()
         self._publish_trajectory(burst, TrajectoryCommandMsg.COMMAND_REPLACE)
@@ -277,7 +295,7 @@ class GestureManager:
             )
         ]
         self._publish_trajectory(states, TrajectoryCommandMsg.COMMAND_REPLACE)
-        self._state = self.MOVE_TO_NOD
+        self._set_state(self.MOVE_TO_NOD, f'cell={self._nod_target_cell}')
         self._set_timer(self._IDLE_MOVE_DURATION, self._on_at_nod_pose)
 
     def _on_at_nod_pose(self):
@@ -285,7 +303,7 @@ class GestureManager:
         self._cancel_all_timers()
         if self._state != self.MOVE_TO_NOD:
             return  # stale callback guard
-        self._state = self.NODDING
+        self._set_state(self.NODDING)
         self.logger.info("GestureManager: at nod pose, starting nod")
         hover_q = self._compute_nod_joint_config(self._nod_target_cell)
         burst = self._build_nod_trajectory(hover_q)
@@ -326,7 +344,7 @@ class GestureManager:
         self._cancel_all_timers()
         if self._state != self.NODDING:
             return  # stale callback guard
-        self._state = self.POST_NOD_PAUSE
+        self._set_state(self.POST_NOD_PAUSE)
         self.logger.info("GestureManager: nod complete, pausing")
         # Record the nod attempt (only after full completion)
         if self._unreachable_tracker is not None and self._nod_target_cell is not None:

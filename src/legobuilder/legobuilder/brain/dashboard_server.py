@@ -295,6 +295,18 @@ _DASHBOARD_HTML = """\
   </div>
 
   <div class="card">
+    <h2>Gestures</h2>
+    <div class="kv">
+      <span class="label">State: </span>
+      <span id="gesture-state" class="phase-badge phase-idle">INACTIVE</span>
+    </div>
+    <div class="kv">
+      <span class="label">Detail: </span>
+      <span id="gesture-detail" class="value">--</span>
+    </div>
+  </div>
+
+  <div class="card">
     <h2>Structure Scanner</h2>
     <div class="kv">
       <span class="label">State: </span>
@@ -346,11 +358,6 @@ const BLOCK_COLORS = {
   3: 0x00ff00,  // GREEN
   4: 0xff0000,  // RED
 };
-const UNREACHABLE_COLORS = {
-  'ungrippable': 0xe53935,
-  'overhang':    0xfb8c00,
-  'both':        0x8e24aa,
-};
 const UNREACHABLE_DOT_CSS = {
   'ungrippable': '#e53935',
   'overhang':    '#fb8c00',
@@ -375,7 +382,7 @@ scene.add(dirLight);
 
 // Inline OrbitControls (minimal)
 let orbiting = false, orbitStart = {x:0, y:0};
-let spherical = {theta: Math.PI/4, phi: Math.PI/4, r: 12};
+let spherical = {theta: -Math.PI, phi: Math.PI/4, r: 12};
 
 function updateCamera() {
   const st = Math.sin(spherical.phi);
@@ -428,8 +435,11 @@ let blockGrid = null;
 let placedGrid = null;
 const targetGroup = new THREE.Group();
 const placedGroup = new THREE.Group();
+const flashGroup = new THREE.Group();
 scene.add(targetGroup);
 scene.add(placedGroup);
+scene.add(flashGroup);
+let currentTarget = null; // {row, col, layer}
 
 const boxGeo = new THREE.BoxGeometry(0.9, 0.9, 0.9);
 const edgeGeo = new THREE.EdgesGeometry(boxGeo);
@@ -542,7 +552,7 @@ function buildScene(block_grid, placed_grid) {
           // Target (unplaced): wireframe — show desired color
           const tColor = BLOCK_COLORS[val] || 0xcccccc;
           const line = new THREE.LineSegments(edgeGeo,
-            new THREE.LineBasicMaterial({ color: tColor, transparent: true, opacity: 0.3 }));
+            new THREE.LineBasicMaterial({ color: tColor, transparent: true, opacity: 0.55 }));
           line.position.set(-c, l, r);
           targetGroup.add(line);
         }
@@ -551,6 +561,7 @@ function buildScene(block_grid, placed_grid) {
   }
 
   addRefGrid(scene, MAX_GRID_ROWS, MAX_GRID_COLS);
+  updateFlash();
   updateCamera();
   document.getElementById('struct-info').textContent =
     placedCount + ' / ' + totalBlocks + ' blocks placed (' +
@@ -560,6 +571,26 @@ function buildScene(block_grid, placed_grid) {
 function updatePlaced(placed_grid) {
   if (!blockGrid) return;
   buildScene(blockGrid, placed_grid);
+}
+
+function updateFlash() {
+  while (flashGroup.children.length) flashGroup.remove(flashGroup.children[0]);
+  if (!currentTarget || !blockGrid) return;
+  const {row, col, layer} = currentTarget;
+  if (row >= blockGrid.length || col >= blockGrid[0].length || layer >= blockGrid[0][0].length) return;
+  const val = blockGrid[row][col][layer];
+  if (val === 0) return;
+  // Don't flash if already placed
+  if (placedGrid && placedGrid[row][col][layer] !== 0) return;
+  const color = BLOCK_COLORS[val] || 0xcccccc;
+  const mat = new THREE.MeshLambertMaterial({ color: color, transparent: true, opacity: 0.85 });
+  const mesh = new THREE.Mesh(boxGeo, mat);
+  mesh.position.set(-col, layer, row);
+  flashGroup.add(mesh);
+  const line = new THREE.LineSegments(edgeGeo,
+    new THREE.LineBasicMaterial({ color: 0x999080 }));
+  line.position.copy(mesh.position);
+  flashGroup.add(line);
 }
 
 // Resize handler
@@ -582,6 +613,10 @@ window.addEventListener('resize', resizeRenderer);
 // Render loop
 function animate() {
   requestAnimationFrame(animate);
+  if (flashGroup.children.length > 0) {
+    const visible = Math.sin(Date.now() * 0.006) > 0;
+    flashGroup.children.forEach(c => { c.visible = visible; });
+  }
   renderer.render(scene, camera);
   uRenderer.render(uScene, uCamera);
 }
@@ -605,7 +640,7 @@ const uGroup = new THREE.Group();
 uScene.add(uGroup);
 
 let uOrbiting = false, uOrbitStart = {x:0, y:0};
-let uSpherical = {theta: Math.PI/4, phi: Math.PI/4, r: 12};
+let uSpherical = {theta: -Math.PI, phi: Math.PI/4, r: 12};
 let uOrbitCenter = new THREE.Vector3(0, 0, 0);
 
 function uUpdateCamera() {
@@ -675,7 +710,7 @@ function updateUnreachableView(blocks) {
     uUpdateCamera();
 
     blocks.forEach(b => {
-        const color = UNREACHABLE_COLORS[b.reason] || 0x888888;
+        const color = BLOCK_COLORS[b.block_type] || 0xcccccc;
         const mat = new THREE.MeshLambertMaterial({ color: color, transparent: true, opacity: 0.9 });
         const mesh = new THREE.Mesh(boxGeo, mat);
         mesh.position.set(-b.grid_cell.col, b.grid_cell.layer, b.grid_cell.row);
@@ -752,6 +787,14 @@ function handleEvent(ev) {
         ev.data.block_type || '--';
       document.getElementById('pipeline-detail').textContent =
         ev.data.detail || '--';
+      // Track current target for flashing
+      if (phase === 'idle') {
+        currentTarget = null;
+      } else if (ev.data.target_cell && ev.data.target_cell !== '--') {
+        const m = ev.data.target_cell.match(/\\((\\d+),\\s*(\\d+),\\s*(\\d+)\\)/);
+        if (m) currentTarget = {row:+m[1], col:+m[2], layer:+m[3]};
+      }
+      updateFlash();
     } else if (ev.source === 'scanner') {
       const el = document.getElementById('scanner-state');
       el.textContent = (ev.data.state || 'idle').toUpperCase();
@@ -760,6 +803,12 @@ function handleEvent(ev) {
       const el = document.getElementById('calibrator-state');
       el.textContent = (ev.data.state || 'idle').toUpperCase();
       el.className = 'phase-badge phase-' + (ev.data.state === 'idle' ? 'idle' : 'scan');
+    } else if (ev.source === 'gestures') {
+      const el = document.getElementById('gesture-state');
+      const s = ev.data.state || 'inactive';
+      el.textContent = s.toUpperCase();
+      el.className = 'phase-badge phase-' + (s === 'inactive' ? 'idle' : 'scan');
+      document.getElementById('gesture-detail').textContent = ev.data.detail || '--';
     }
   } else if (ev.type === 'health') {
     for (const [node, online] of Object.entries(ev.data)) {

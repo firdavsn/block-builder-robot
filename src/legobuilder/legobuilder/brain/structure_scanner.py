@@ -561,6 +561,7 @@ class StructureScanner:
                     'y': float(world_xyz[1]),
                     'z': float(world_xyz[2]),
                 },
+                'block_type': status.block_type,
                 'reason': status.reason,
                 'nod_attempts': status.nod_attempts,
                 'permanently_ignored': status.permanently_ignored,

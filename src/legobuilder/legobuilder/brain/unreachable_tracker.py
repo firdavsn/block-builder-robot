@@ -17,6 +17,7 @@ class BlockStatus:
     """Tracking state for a single unreachable block."""
 
     reason: str  # 'ungrippable', 'overhang', or 'both'
+    block_type: int = 0  # ObjectType.value (1=Y, 2=B, 3=G, 4=R)
     nod_attempts: int = 0
     permanently_ignored: bool = False
 
@@ -37,7 +38,7 @@ class UnreachableTracker:
 
     def update(
         self,
-        current_unreachable: dict[tuple[int, int, int], str],
+        current_unreachable: dict[tuple[int, int, int], tuple[str, int]],
         block_grid: np.ndarray | None = None,
         placed_grid: np.ndarray | None = None,
     ) -> None:
@@ -54,7 +55,7 @@ class UnreachableTracker:
         Parameters
         ----------
         current_unreachable
-            Mapping of (row, col, layer) to reason string for all
+            Mapping of (row, col, layer) to (reason, block_type) for all
             currently unreachable cells from the latest scan.
         block_grid
             Design grid (desired block colors). If provided with
@@ -64,8 +65,8 @@ class UnreachableTracker:
         """
         if block_grid is not None and placed_grid is not None:
             current_unreachable = {
-                cell: reason
-                for cell, reason in current_unreachable.items()
+                cell: val
+                for cell, val in current_unreachable.items()
                 if not (block_grid[cell] != 0 and placed_grid[cell] == block_grid[cell])
             }
 
@@ -76,13 +77,16 @@ class UnreachableTracker:
             del self._blocks[cell]
 
         # Update or add current unreachable blocks
-        for cell, reason in current_unreachable.items():
+        for cell, (reason, block_type) in current_unreachable.items():
             if cell in self._ignored:
                 continue
             if cell in self._blocks:
                 self._blocks[cell].reason = reason
+                self._blocks[cell].block_type = block_type
             else:
-                self._blocks[cell] = BlockStatus(reason=reason)
+                self._blocks[cell] = BlockStatus(
+                    reason=reason, block_type=block_type,
+                )
                 
     def record_nod_attempt(self, cell: tuple[int, int, int]) -> None:
         """Record a nod gesture attempt for a block.

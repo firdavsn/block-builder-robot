@@ -110,7 +110,7 @@ def has_overhang_on_axis(
 def map_unassigned_to_grid(
     unassigned: list,
     structure,
-) -> set[tuple[int, int, int]]:
+) -> dict[tuple[int, int, int], int]:
     """Map unassigned detected blocks to their actual grid cells.
 
     Uses the inverse world-to-grid transform so that misplaced blocks
@@ -126,10 +126,10 @@ def map_unassigned_to_grid(
 
     Returns
     -------
-    set of (row, col, layer)
-        Grid cells occupied by unassigned blocks.
+    dict mapping (row, col, layer) to ObjectType.value
+        Grid cells occupied by unassigned blocks with their detected color.
     """
-    occupied = set()
+    occupied = {}
     grid_shape = structure.block_grid.shape
 
     for obj in unassigned:
@@ -145,7 +145,7 @@ def map_unassigned_to_grid(
         wp = structure.get_world_position(r, c, lyr)
         dist = ((ox - wp[0])**2 + (oy - wp[1])**2 + (oz - wp[2])**2) ** 0.5
         if dist < BLOCK_SIZE:
-            occupied.add((r, c, lyr))
+            occupied[(r, c, lyr)] = obj.obj_type.value
     return occupied
 
 
@@ -153,7 +153,7 @@ def get_unreachable_cells(
     placed_grid: np.ndarray,
     unassigned: list | None = None,
     structure=None,
-) -> dict[tuple[int, int, int], str]:
+) -> dict[tuple[int, int, int], tuple[str, int]]:
     """Identify all unreachable cells in the placed grid.
 
     A cell is unreachable when no grip axis provides both clear faces
@@ -172,12 +172,16 @@ def get_unreachable_cells(
 
     Returns
     -------
-    dict mapping (row, col, layer) to reason string
+    dict mapping (row, col, layer) to (reason, block_type)
         Reason is 'ungrippable', 'overhang', or 'both'.
+        block_type is the ObjectType.value of the detected block.
     """
-    occupied_neighbors = set()
+    occupied_neighbors: dict[tuple[int, int, int], int] = {}
     if unassigned and structure:
         occupied_neighbors = map_unassigned_to_grid(unassigned, structure)
+
+    # is_axis_grippable expects a set for occupied_neighbors
+    occupied_set = set(occupied_neighbors.keys())
 
     unreachable = {}
     placed_cells = np.argwhere(placed_grid != 0)
@@ -188,7 +192,7 @@ def get_unreachable_cells(
 
         for _axis_name, face_offsets, footprint_offsets in GRIP_AXES:
             grippable = is_axis_grippable(
-                placed_grid, r, c, lyr, face_offsets, occupied_neighbors
+                placed_grid, r, c, lyr, face_offsets, occupied_set
             )
             overhang = has_overhang_on_axis(
                 placed_grid, r, c, lyr, footprint_offsets
@@ -200,10 +204,10 @@ def get_unreachable_cells(
         if not any_axis_clear:
             # Determine reason by checking each axis independently
             a_grip = is_axis_grippable(
-                placed_grid, r, c, lyr, AXIS_A_FACE_OFFSETS, occupied_neighbors
+                placed_grid, r, c, lyr, AXIS_A_FACE_OFFSETS, occupied_set
             )
             b_grip = is_axis_grippable(
-                placed_grid, r, c, lyr, AXIS_B_FACE_OFFSETS, occupied_neighbors
+                placed_grid, r, c, lyr, AXIS_B_FACE_OFFSETS, occupied_set
             )
             a_oh = has_overhang_on_axis(
                 placed_grid, r, c, lyr, AXIS_A_FOOTPRINT_OFFSETS
@@ -221,14 +225,14 @@ def get_unreachable_cells(
                 reason = 'ungrippable'
             else:
                 reason = 'overhang'
-            unreachable[(r, c, lyr)] = reason
+            unreachable[(r, c, lyr)] = (reason, int(placed_grid[r, c, lyr]))
 
     # Also check unassigned block positions for grippability
-    for (r, c, lyr) in occupied_neighbors:
+    for (r, c, lyr), block_type in occupied_neighbors.items():
         any_axis_clear = False
         for _axis_name, face_offsets, footprint_offsets in GRIP_AXES:
             grippable = is_axis_grippable(
-                placed_grid, r, c, lyr, face_offsets, occupied_neighbors
+                placed_grid, r, c, lyr, face_offsets, occupied_set
             )
             overhang = has_overhang_on_axis(
                 placed_grid, r, c, lyr, footprint_offsets
@@ -239,10 +243,10 @@ def get_unreachable_cells(
 
         if not any_axis_clear:
             a_grip = is_axis_grippable(
-                placed_grid, r, c, lyr, AXIS_A_FACE_OFFSETS, occupied_neighbors
+                placed_grid, r, c, lyr, AXIS_A_FACE_OFFSETS, occupied_set
             )
             b_grip = is_axis_grippable(
-                placed_grid, r, c, lyr, AXIS_B_FACE_OFFSETS, occupied_neighbors
+                placed_grid, r, c, lyr, AXIS_B_FACE_OFFSETS, occupied_set
             )
             a_oh = has_overhang_on_axis(
                 placed_grid, r, c, lyr, AXIS_A_FOOTPRINT_OFFSETS
@@ -260,6 +264,6 @@ def get_unreachable_cells(
                 reason = 'ungrippable'
             else:
                 reason = 'overhang'
-            unreachable[(r, c, lyr)] = reason
+            unreachable[(r, c, lyr)] = (reason, block_type)
 
     return unreachable
