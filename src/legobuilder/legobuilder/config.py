@@ -416,6 +416,7 @@ ORBIT_SCAN_POSITIONS = 3
 ORBIT_SCAN_RADIUS = 0.00             # m lateral offset from target
 ORBIT_SCAN_HEIGHT = 0.50              # m above target for orbit viewpoints
 ORBIT_SCAN_DWELL_TIME = 1.0            # seconds at each orbit position
+HISTORICAL_PLACED_GRID_RESCAN_COUNT = 1  # number of orbit rescans to trigger when next_target_block falls in the previous placed_grid
 VERIFY_SCAN_TILT = -3 * pi / 4         # tilt that makes EE camera face straight down
 VERIFY_SCAN_SOURCE = 1 # 0 = accumulated worldmap, 1 = latest scan worldmap
 VERIFY_TARGET_CENTERED = False  # True = scan/orbit around target block, False = grid center

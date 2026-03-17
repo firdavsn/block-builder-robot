@@ -27,6 +27,7 @@ from legobuilder.schemas import Object, ObjectType
 from legobuilder.config import (
     BLOCK_SIZE,
     GRID_CENTER_XY,
+    HISTORICAL_PLACED_GRID_RESCAN_COUNT,
     ORBIT_SCAN_DWELL_TIME,
     ORBIT_SCAN_HEIGHT,
     ORBIT_SCAN_POSITIONS,
@@ -138,6 +139,11 @@ class StructureScanner:
         self._orbit_index: int = 0
         self._accumulated_detections: list = []
 
+        # Historical and rescan state
+        self._historical_placed_grid: Optional[np.ndarray] = None  # persists across start_scan calls
+        self._rescan_for_target_count: int = 0
+        self._primary_detections: list = []
+
     def _emit(self, event_type: str, data: dict) -> None:
         self._post_event({
             'type': event_type,
@@ -172,6 +178,9 @@ class StructureScanner:
         self._skip_orbit = skip_orbit
         self._orbit_attempted = False
         self._accumulated_detections = []
+        self._rescan_for_target_count = 0
+        self._primary_detections = []
+        # _historical_placed_grid intentionally NOT reset here
 
         self.logger.debug("Starting structure scan")
         self._transition_to_move_to_scan()
@@ -381,6 +390,7 @@ class StructureScanner:
         """Receive worldmap contour detection results."""
         if self._state == self.DETECT:
             self._cancel_timer('_detect_timeout_timer')
+            self._primary_detections = list(detected_objects)
             self._process_detections(detected_objects)
 
         elif self._state == self.ORBIT_DETECT:
@@ -519,6 +529,33 @@ class StructureScanner:
             is_mistake=is_mistake,
         )
 
+        # If target cell was occupied in the previous scan's placed_grid and we
+        # haven't already done an orbit rescan this cycle, trigger one orbit scan
+        # seeded with the current overhead detections to confirm.
+        if (
+            self._rescan_for_target_count < HISTORICAL_PLACED_GRID_RESCAN_COUNT
+            and target_cell is not None
+            and self._historical_placed_grid is not None
+            and int(self._historical_placed_grid[target_cell[0], target_cell[1], target_cell[2]]) != 0
+        ):
+            self.logger.warning(
+                f"Target cell {target_cell} was occupied in historical placed_grid "
+                f"(val={int(self._historical_placed_grid[target_cell[0], target_cell[1], target_cell[2]])})"
+                f" — triggering orbit rescan {self._rescan_for_target_count + 1}"
+                f"/{HISTORICAL_PLACED_GRID_RESCAN_COUNT} to verify"
+            )
+            self._rescan_for_target_count += 1
+            self._cleanup_timers()
+            self._ik_id = None
+            self._ik_data = None
+            self._waiting_for_ik = False
+            self._transition_to_orbit()
+            # Seed orbit accumulation with primary overhead detections so that
+            # the final cluster combines both overhead and orbit viewpoints.
+            if self._orbit_waypoints:
+                self._accumulated_detections = list(self._primary_detections)
+            return
+
         target_diag = ""
         if target_cell is not None:
             r, c, l = target_cell
@@ -552,6 +589,8 @@ class StructureScanner:
         # Publish unreachable block state to dashboard on every scan
         if self._unreachable_tracker is not None:
             self._publish_unreachable_event()
+
+        self._historical_placed_grid = placed_grid.copy()
 
         if self._on_result is not None:
             self._on_result(result)
@@ -731,6 +770,9 @@ class StructureScanner:
         self._orbit_waypoints = []
         self._orbit_index = 0
         self._accumulated_detections = []
+        self._rescan_for_target_count = 0
+        self._primary_detections = []
+        # _historical_placed_grid intentionally NOT reset here
         self._on_result = None
 
     @property
