@@ -190,8 +190,8 @@ SEPARATION_INNER_THRESHOLD = 0.30  # m, radial distance below which we nudge out
 SEPARATION_RADIAL_NUDGE = 0.05     # m, how far to move outward
 
 # ── Collision Detection & Recovery ──────────────────────────────────
-COLLISION_DETECTION = False
-POSITION_ERROR_THRESHOLD = 0.5  # radians
+COLLISION_DETECTION = True
+POSITION_ERROR_THRESHOLD = 1.0  # radians
 VELOCITY_ERROR_THRESHOLD = 1.5  # rad/s
 EFFORT_ERROR_THRESHOLD = 3.0  # Nm
 COLLISION_WAIT_DURATION = 2.0  # seconds to wait after collision
@@ -377,7 +377,8 @@ PLACEMENT_GRID_COORDS = np.array([
     [0.362, 0.525],   # tl
     [0.563, 0.525],   # tr
 ])
-
+PLACEMENT_GRID_COORD_OFFSET = np.array([BLOCK_SIZE/2,  -BLOCK_SIZE/2])
+PLACEMENT_GRID_COORDS +=PLACEMENT_GRID_COORD_OFFSET
 # PLACEMENT_GRID_COORDS = np.array([
 #     [0.354 - BLOCK_SIZE / 2, 0.352 - BLOCK_SIZE / 2],   # bl
 #     [0.532 + BLOCK_SIZE / 2, 0.352 - BLOCK_SIZE / 2],   # br

@@ -529,7 +529,9 @@ class DetectorNode(Node):
         mark_pos = self._blue_mark_chain.tip_pos  # blue mark 3D world position
 
         # Project blue mark onto z=0 table plane along overhead camera ray (parallax correction)
-        cx, cy, cz = OVERHEAD_CAM_POS
+        h_frame, w_frame = self._overhead_frame_hsv.shape[:2]
+        cx, cy = self.detector.mapper.pixel2world(w_frame // 2, h_frame // 2, no_offset=True)
+        cz = OVERHEAD_CAM_POS[2]
         if abs(cz - mark_pos[2]) > 1e-6:
             t = cz / (cz - mark_pos[2])
             x_table = cx + t * (mark_pos[0] - cx)

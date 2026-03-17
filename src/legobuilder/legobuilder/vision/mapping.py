@@ -254,7 +254,7 @@ class Mapper:
         self.logger.debug(
             f"Perspective transforms: {self.perspective_transforms}")
 
-    def pixel2world(self, u: int, v: int) -> tuple[float, float]:
+    def pixel2world(self, u: int, v: int, no_offset: bool = False) -> tuple[float, float]:
         """Convert a pixel coordinate to world XY using stored transforms.
 
         In single-perspective mode uses only the first available
@@ -305,9 +305,11 @@ class Mapper:
 
             weighted_coord = np.sum(
                 world_coords * weights[:, np.newaxis], axis=0)
+            ox = 0.0 if no_offset else self.pixel_to_world_offset[0]
+            oy = 0.0 if no_offset else self.pixel_to_world_offset[1]
             return (
-                weighted_coord[0] + self.pixel_to_world_offset[0],
-                weighted_coord[1] + self.pixel_to_world_offset[1],
+                weighted_coord[0] + ox,
+                weighted_coord[1] + oy,
             )
         else:
             first_name = list(self.perspective_transforms.keys())[0]
@@ -316,9 +318,11 @@ class Mapper:
             aruco_cnt_xy = (
                 aruco_settings['cnt_x'], aruco_settings['cnt_y'])
             world_coord = _pixel_to_world((u, v), M, aruco_cnt_xy)
+            ox = 0.0 if no_offset else self.pixel_to_world_offset[0]
+            oy = 0.0 if no_offset else self.pixel_to_world_offset[1]
             return (
-                world_coord[0] + self.pixel_to_world_offset[0],
-                world_coord[1] + self.pixel_to_world_offset[1],
+                world_coord[0] + ox,
+                world_coord[1] + oy,
             )
 
     def world2pixel(self, x: float, y: float) -> tuple[int, int]:
