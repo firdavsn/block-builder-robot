@@ -3,7 +3,11 @@
 import numpy as np
 import pytest
 
-from legobuilder.brain.next_target_block import next_target_block
+from legobuilder.brain.next_target_block import (
+    next_target_block,
+    _count_same_layer_placed_connections,
+    _count_theoretical_connections,
+)
 from legobuilder.schemas import ObjectType
 
 Y = ObjectType.YELLOW_BLOCK.value
@@ -476,6 +480,14 @@ def test_multicolor_all_correct_center_outward():
     assert is_mistake is False
 
 
+# ---------------------------------------------------------------------------
+# Connection-smoothing tests
+# ---------------------------------------------------------------------------
+# Note: the swap only fires for different-color adjacent candidates. For
+# same-color rows, _next_target_for_color returns ONE candidate per color so
+# same-color neighbors are never both in `candidates`; center-outward already
+# picks the central block first in those cases.
+
 # 39. Same color placed in multiple wrong spots
 def test_multiple_wrong_placements_same_color():
     """Two RED blocks placed where YELLOW and BLUE belong."""
@@ -487,3 +499,92 @@ def test_multiple_wrong_placements_same_color():
     assert is_mistake is True
     # btype is RED (the wrong block currently placed there)
     assert btype is ObjectType.RED_BLOCK
+
+
+# ---------------------------------------------------------------------------
+# Connection-smoothing tests (tests 40-45)
+# ---------------------------------------------------------------------------
+
+# 40. Unit — theoretical connection count
+def test_count_theoretical_connections():
+    block = _grid([[G, Y, B, G]])
+    # col 1 (Y): neighbors G at col0 and B at col2 → theo=2
+    assert _count_theoretical_connections(block, 0, 1, 0) == 2
+    # col 0 (G): only Y at col1 → theo=1
+    assert _count_theoretical_connections(block, 0, 0, 0) == 1
+    # col 3 (G): only B at col2 → theo=1
+    assert _count_theoretical_connections(block, 0, 3, 0) == 1
+
+
+# 41. Unit — placed connection count
+def test_count_same_layer_placed_connections():
+    block = _grid([[G, Y, B, G]])
+    placed = _grid([[0, 0, 0, G]])  # only rightmost G placed
+    # col 2 (B): right neighbor G is placed → c=1
+    assert _count_same_layer_placed_connections(block, placed, 0, 2, 0) == 1
+    # col 1 (Y): no placed neighbors → c=0
+    assert _count_same_layer_placed_connections(block, placed, 0, 1, 0) == 0
+
+
+# 42. Swap triggered — B has 1 placed connection, Y has 0
+def test_smooth_swap_to_higher_placed_connections():
+    """B (col2) has 1 placed connection (G at col3), Y (col1) has 0.
+    Without smoothing: Y wins the col1/col2 tie (lower color value, stable sort).
+    With smoothing: c_N(B)=1 > c_C(Y)=0 → swap to B.
+    """
+    block = _grid([[G, Y, B, G]])
+    placed = _grid([[0, 0, 0, G]])  # right G placed
+    idx, btype, is_mistake = next_target_block(block, placed)
+    assert btype is ObjectType.BLUE_BLOCK
+    assert idx == (0, 2, 0)
+
+
+# 43. No swap when no placed connections exist
+def test_smooth_no_swap_nothing_placed():
+    """All c=0 everywhere → c_N == c_C, strict inequality not met, no swap."""
+    block = _grid([[G, Y, B, G]])
+    placed = _grid([[0, 0, 0, 0]])
+    # Y (col1) wins the col1/col2 distance tie by color-value order.
+    idx, btype, is_mistake = next_target_block(block, placed)
+    assert btype is ObjectType.YELLOW_BLOCK
+    assert idx == (0, 1, 0)
+
+
+# 44. No swap when candidate already has more placed connections than neighbor
+def test_smooth_no_swap_candidate_already_higher():
+    """Y (col1) has c=1 (left G placed), B (col2) has c=0 → c_N < c_C, no swap."""
+    block = _grid([[G, Y, B, G]])
+    placed = _grid([[G, 0, 0, 0]])  # left G placed
+    idx, btype, is_mistake = next_target_block(block, placed)
+    assert btype is ObjectType.YELLOW_BLOCK
+    assert idx == (0, 1, 0)
+
+
+# 45. Full sequence — user's 3-block example in multi-color form
+def test_smooth_full_sequence_balanced_connections():
+    """Grid [G, Y, B, G] with right G already placed.
+
+    Without smoothing the sequence would be Y(c=0), B(c=2), G(c=1) — a spike
+    at B.  With smoothing the sequence is B(c=1), Y(c=1), G(c=1) — balanced.
+    """
+    block = _grid([[G, Y, B, G]])
+    placed = _grid([[0, 0, 0, G]])
+
+    # Step 1: smoothing swaps from Y to B (B has more placed connections)
+    idx1, btype1, _ = next_target_block(block, placed)
+    assert btype1 is ObjectType.BLUE_BLOCK
+    assert idx1 == (0, 2, 0)
+
+    # Step 2: after placing B, Y now has 1 placed neighbor (B at col2)
+    placed2 = placed.copy()
+    placed2[0, 2, 0] = B
+    idx2, btype2, _ = next_target_block(block, placed2)
+    assert btype2 is ObjectType.YELLOW_BLOCK
+    assert idx2 == (0, 1, 0)
+
+    # Step 3: after placing Y, G(col0) has 1 placed neighbor (Y at col1)
+    placed3 = placed2.copy()
+    placed3[0, 1, 0] = Y
+    idx3, btype3, _ = next_target_block(block, placed3)
+    assert btype3 is ObjectType.GREEN_BLOCK
+    assert idx3 == (0, 0, 0)

@@ -7,6 +7,8 @@ import numpy as np
 
 from legobuilder.schemas import Color, ObjectType
 
+_NSEW_OFFSETS = ((-1, 0), (1, 0), (0, -1), (0, 1))
+
 _log = logging.getLogger(__name__)
 
 
@@ -46,6 +48,99 @@ def _sort_cells_center_outward(cells, block_grid, target_layer):
     ])
     order = np.lexsort((-support_scores, dists))
     return cells[order]
+
+
+def _count_same_layer_placed_connections(
+    block_grid: np.ndarray,
+    placed_grid: np.ndarray,
+    r: int,
+    c: int,
+    layer: int,
+) -> int:
+    """Count NSEW neighbors on *layer* that are already correctly placed."""
+    rows, cols = block_grid.shape[0], block_grid.shape[1]
+    count = 0
+    for dr, dc in _NSEW_OFFSETS:
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < rows and 0 <= nc < cols:
+            if block_grid[nr, nc, layer] != 0 and placed_grid[nr, nc, layer] == block_grid[nr, nc, layer]:
+                count += 1
+    return count
+
+
+def _count_theoretical_connections(
+    block_grid: np.ndarray,
+    r: int,
+    c: int,
+    layer: int,
+) -> int:
+    """Count NSEW neighbors on *layer* that exist in the full block_grid design."""
+    rows, cols = block_grid.shape[0], block_grid.shape[1]
+    count = 0
+    for dr, dc in _NSEW_OFFSETS:
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < rows and 0 <= nc < cols:
+            if block_grid[nr, nc, layer] != 0:
+                count += 1
+    return count
+
+
+def _smooth_connection_order(
+    block_grid: np.ndarray,
+    placed_grid: np.ndarray,
+    candidate_cell: tuple[int, int, int],
+    candidate_type,
+    candidates: list,
+) -> tuple:
+    """Optionally swap *candidate_cell* for an adjacent neighbor that reduces connection-spike loss.
+
+    Only swaps to a neighbor N when:
+    - N is unplaced, in *candidates* (color available), and adjacent to candidate
+    - theoretical_connections(N) >= theoretical_connections(candidate)
+    - Placing N first has lower sum-exp(c+1) loss than placing candidate first
+
+    Loss formulas (C = candidate, N = neighbor; they are adjacent so placing one
+    adds 1 to the other's connection count):
+      loss_A (C first, N second) = exp(c_C + 1) + exp(c_N + 2)
+      loss_B (N first, C second) = exp(c_N + 1) + exp(c_C + 2)
+    Swap when loss_B < loss_A (equivalent to c_N > c_C).
+    """
+    r_c, col_c, layer = candidate_cell
+    candidate_cell_set = {cell for cell, _ in candidates}
+    candidate_type_map = {cell: ot for cell, ot in candidates}
+
+    rows, cols = block_grid.shape[0], block_grid.shape[1]
+    c_C = _count_same_layer_placed_connections(block_grid, placed_grid, r_c, col_c, layer)
+    theo_C = _count_theoretical_connections(block_grid, r_c, col_c, layer)
+
+    best_cell = candidate_cell
+    best_type = candidate_type
+    best_loss_B = None
+
+    for dr, dc in _NSEW_OFFSETS:
+        nr, nc = r_c + dr, col_c + dc
+        if not (0 <= nr < rows and 0 <= nc < cols):
+            continue
+        n_cell = (nr, nc, layer)
+        if block_grid[nr, nc, layer] == 0:
+            continue
+        if placed_grid[nr, nc, layer] == block_grid[nr, nc, layer]:
+            continue  # already placed
+        if n_cell not in candidate_cell_set:
+            continue  # color not available
+        theo_N = _count_theoretical_connections(block_grid, nr, nc, layer)
+        if theo_N < theo_C:
+            continue  # gate: N must have >= theoretical connections as C
+        c_N = _count_same_layer_placed_connections(block_grid, placed_grid, nr, nc, layer)
+        loss_A = np.exp(c_C + 1) + np.exp(c_N + 2)
+        loss_B = np.exp(c_N + 1) + np.exp(c_C + 2)
+        if loss_B < loss_A:
+            if best_loss_B is None or loss_B < best_loss_B:
+                best_loss_B = loss_B
+                best_cell = n_cell
+                best_type = candidate_type_map[n_cell]
+
+    return best_cell, best_type
 
 
 def _next_target_for_color(
@@ -268,6 +363,9 @@ def next_target_block(
             unassigned_candidates.sort(key=_sort_key)
             for cell, ot in unassigned_candidates:
                 if not _is_already_placed(cell):
+                    cell, ot = _smooth_connection_order(
+                        block_grid, placed_grid, cell, ot, unassigned_candidates
+                    )
                     return cell, ot, False
             # All unassigned candidates already placed — fall through.
 
@@ -275,5 +373,8 @@ def next_target_block(
     candidates.sort(key=_sort_key)
     for cell, ot in candidates:
         if not _is_already_placed(cell):
+            cell, ot = _smooth_connection_order(
+                block_grid, placed_grid, cell, ot, candidates
+            )
             return cell, ot, False
     return None, None, False
