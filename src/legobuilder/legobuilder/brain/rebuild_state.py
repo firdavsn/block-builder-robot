@@ -8,7 +8,7 @@ from legobuilder.brain.block_structure import BlockStructure
 from legobuilder.config import BLOCK_SIZE
 from legobuilder.schemas import Object
 
-XY_TOL = BLOCK_SIZE / 4   # ~8.5 mm
+XY_TOL = BLOCK_SIZE / 2   # ~8.5 mm
 Z_TOL = BLOCK_SIZE / 2    # ~17 mm
 
 
