@@ -15,7 +15,7 @@ from legobuilder.vision.hsv_presets import HSV_PRESETS, Color
 from rclpy.impl.rcutils_logger import RcutilsLogger
 
 # ── Logging Control ──────────────────────────────────────────────────
-INFO_MODE = True  # Set False to suppress all self.logger.info() calls
+INFO_MODE = False  # Set False to suppress all self.logger.info() calls
 
 _original_rcutils_info = RcutilsLogger.info
 
