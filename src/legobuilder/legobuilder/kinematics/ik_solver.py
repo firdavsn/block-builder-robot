@@ -29,6 +29,7 @@ from legobuilder.config import (
     CALIBRATE_Z,
     CALIBRATE_XY,
     USE_EXISTING_XY_CALIBRATIONS,
+    USE_EXISTING_Z_CALIBRATIONS,
 )
 
 
@@ -93,7 +94,10 @@ class IKSolverNode(Node):
         self.get_offsets()          # load default XY offsets from offsets_default.csv
         if not CALIBRATE_XY and USE_EXISTING_XY_CALIBRATIONS:
             self.get_offsets(path=self.XY_CALIBRATION_OUTPUT_PATH)
+
         self.table_heights = {}
+        if not CALIBRATE_Z and USE_EXISTING_Z_CALIBRATIONS:
+            self.load_z_offsets()
 
         if CALIBRATE_Z:
             self.create_subscription(
@@ -319,7 +323,7 @@ class IKSolverNode(Node):
                     if not msg.in_calibration:
                         if USE_ERROR_MAP:
                             p = self.apply_offsets(p)
-                        if CALIBRATE_Z and self.table_heights:
+                        if self.table_heights:
                             p = self.apply_z_offsets(p)
                     tilt = msg.tilts[i]
                     roll = msg.rolls[i]
