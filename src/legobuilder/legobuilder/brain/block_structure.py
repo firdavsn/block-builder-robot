@@ -877,10 +877,7 @@ class BlockStructure:
         """
         base_roll = -obj.angle if obj.angle is not None else 0.0
         
-        self.logger.info(f"compute_pickup_roll len(all_detections)={len(all_detections)}")
-
         if obj.corner_xys is None or len(obj.corner_xys) != 4:
-            self.logger.info(f'compute_pickup_roll obj.corner_xys check')
             return base_roll
 
         # Augment detections with invisible (occluded) placed blocks
@@ -922,12 +919,9 @@ class BlockStructure:
         # Collect face centers from all other blocks
         other_face_centers = []
         for det in augmented:
-            self.logger.info(f"det in augmented = {det}")
             if det is obj:
-                self.logger.info(f"  is obj")
                 continue
             if det.corner_xys is None or len(det.corner_xys) != 4:
-                self.logger.info(f"  corner_xys check")
                 continue
             det_corners_3d = [
                 np.array([cx, cy, det.center_xyz[2]])
@@ -939,7 +933,6 @@ class BlockStructure:
                 )
 
         if not other_face_centers:
-            self.logger.info(f'compute_pickup_roll other_face_centers check')
             return base_roll
 
         # For each face, find min distance to any other block's face
@@ -948,17 +941,15 @@ class BlockStructure:
             min_dist = min(
                 np.linalg.norm(fc - ofc) for ofc in other_face_centers
             )
-            self.logger.info(f"fc={fc}, min_dist={min_dist}")
             face_min_dists.append(min_dist)
 
         worst_face_idx = int(np.argmin(face_min_dists))
-        self.logger.info(f"compute_pickup_roll worst_face_idx={worst_face_idx}")
         
         # Indices 0,1 correspond to the faces the gripper jaws grip
         # at base_roll.  When they are obstructed, rotate by pi/2.
         # if worst_face_idx in (2, 3):
         if worst_face_idx in (0, 1):
-            return wrap_roll(base_roll + pi / 2)
+            return -wrap_roll(base_roll + pi / 2)
         return base_roll
 
     # ── 3-Phase trajectory planning ───────────────────────────────────
@@ -1018,7 +1009,6 @@ class BlockStructure:
                 np.linalg.norm(obj.center_xyz[:2] - BASE_MOTOR_POS[:2]),
             ),
         )
-        self.logger.info(f'len(sorted_objects) in plan_grasp: {len(sorted_objects)}')
         for detected_obj in sorted_objects:
             if detected_obj.obj_type == target_block:
                 num_connected_faces = len(detected_obj.face_conns_xyzs)
@@ -1070,24 +1060,34 @@ class BlockStructure:
         p_pick = np.array([x, y, pick_z])
 
         # pickup_roll = -obj.angle if obj.angle is not None else 0.0
-        self.logger.info(f"calling compute_pickup_roll in plan_grasp")
-        if p_pick[0] <= PILE_X_MIN:
-            pickup_roll = self.compute_pickup_roll(obj, self.detected_grid_objects)
-        else:
-            pickup_roll = self.compute_pickup_roll(obj, detected_objects)
-        
+        # if p_pick[0] <= PILE_X_MIN:
+        #     pickup_roll = self.compute_pickup_roll(obj, self.detected_grid_objects)
+        # else:
+        #     pickup_roll = -obj.angle if obj.angle is not None else 0.0
+
         if p_pick[0] > PILE_X_MIN:
+            pickup_roll = -obj.angle if obj.angle is not None else 0.0
             connected_directions = self.get_connected_directions(obj)
+            if blocks_attached == 1:
+                self.logger.debug(
+                    f"Block at ({row}, {col}, {layer}) has one attached block, "
+                    f"planning separation trajectory"
+                )
+                pickup_roll = self.separator.adjust_pickup_roll(
+                    pickup_roll, connected_directions
+                )
         else:
-            connected_directions = self.get_connected_directions_grid(obj)
-        if blocks_attached == 1:
-            self.logger.debug(
-                f"Block at ({row}, {col}, {layer}) has one attached block, "
-                f"planning separation trajectory"
-            )
-            pickup_roll = self.separator.adjust_pickup_roll(
-                pickup_roll, connected_directions
-            )
+            pickup_roll = self.compute_pickup_roll(obj, self.detected_grid_objects)
+
+
+        # if blocks_attached == 1:
+        #     self.logger.debug(
+        #         f"Block at ({row}, {col}, {layer}) has one attached block, "
+        #         f"planning separation trajectory"
+        #     )
+        #     pickup_roll = self.separator.adjust_pickup_roll(
+        #         pickup_roll, connected_directions
+        #     )
 
         pick_o = np.array([PICK_TILT, pickup_roll])
 
@@ -1174,7 +1174,6 @@ class BlockStructure:
             'clearing': clearing_obj is not None,
             'detected_objects': detected_objects if clearing_obj is not None else None,
         }
-        self.logger.info(f"plan_grasp context: {context}")
 
         return obj, states, context
 
