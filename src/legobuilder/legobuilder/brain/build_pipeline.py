@@ -1204,6 +1204,7 @@ class BuildPipeline:
             self.executing_trajectory = False
             self._scanner.start_scan(
                 on_result=self._on_scan_result,
+                skip_orbit=True,
             )
             return
 

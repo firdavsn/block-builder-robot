@@ -120,6 +120,7 @@ class StructureScanner:
 
         self._state: str = self.IDLE
         self._skip_orbit: bool = False
+        self._orbit_attempted: bool = False
         self._on_result: Optional[Callable] = None
 
         # IK tracking
@@ -169,6 +170,7 @@ class StructureScanner:
 
         self._on_result = on_result
         self._skip_orbit = skip_orbit
+        self._orbit_attempted = False
         self._accumulated_detections = []
 
         self.logger.debug("Starting structure scan")
@@ -232,6 +234,7 @@ class StructureScanner:
     def _transition_to_orbit(self) -> None:
         """Generate orbit waypoints and start orbit scan sequence."""
         self._state = self.ORBIT
+        self._orbit_attempted = True
         self._emit('state_change', {'state': self.ORBIT})
         self._orbit_waypoints = self._generate_orbit_waypoints()
         self._orbit_index = 0
@@ -439,7 +442,7 @@ class StructureScanner:
         _save_unassigned_figure(unassigned)
 
         # Check if orbit fallback is needed
-        if not self._skip_orbit and self._state == self.DETECT:
+        if not self._skip_orbit and not self._orbit_attempted and self._state == self.DETECT:
             expected_visible = int(np.count_nonzero(
                 self.structure.block_grid
             ))
@@ -516,6 +519,12 @@ class StructureScanner:
             is_mistake=is_mistake,
         )
 
+        target_diag = ""
+        if target_cell is not None:
+            r, c, l = target_cell
+            bg_val = int(self.structure.block_grid[r, c, l])
+            pg_val = int(placed_grid[r, c, l])
+            target_diag = f", bg={bg_val}, pg={pg_val}"
         self.logger.info(
             f"Scan complete: "
             f"{int(np.count_nonzero(placed_grid))} cells matched, "
@@ -523,6 +532,7 @@ class StructureScanner:
             f"target_cell={target_cell}, "
             f"block_type={block_type}, "
             f"is_mistake={is_mistake}"
+            f"{target_diag}"
         )
 
         self._cleanup_timers()
@@ -714,6 +724,7 @@ class StructureScanner:
         self._state = self.IDLE
         self._emit('state_change', {'state': self.IDLE})
         self._skip_orbit = False
+        self._orbit_attempted = False
         self._ik_id = None
         self._ik_data = None
         self._waiting_for_ik = False
