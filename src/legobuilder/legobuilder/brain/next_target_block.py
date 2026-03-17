@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import numpy as np
 
 from legobuilder.schemas import Color, ObjectType
+
+_log = logging.getLogger(__name__)
 
 
 def _layer_center(block_grid: np.ndarray, layer: int):
@@ -241,6 +244,20 @@ def next_target_block(
         )
         return (dist, -support)
 
+    def _is_already_placed(cell):
+        """Guard: True if cell is already correctly placed (should not be targeted)."""
+        r, c, l = cell
+        bg = block_grid[r, c, l]
+        pg = placed_grid[r, c, l]
+        if bg != 0 and bg == pg:
+            _log.warning(
+                f"next_target_block: skipping already-placed cell {cell} "
+                f"(block_grid={bg}, placed_grid={pg}, "
+                f"bg_dtype={block_grid.dtype}, pg_dtype={placed_grid.dtype})"
+            )
+            return True
+        return False
+
     # Priority 1: unassigned types — pick the best candidate that matches.
     if unassigned_types is not None:
         unassigned_set = set(unassigned_types)
@@ -249,11 +266,14 @@ def next_target_block(
         ]
         if unassigned_candidates:
             unassigned_candidates.sort(key=_sort_key)
-            cell, ot = unassigned_candidates[0]
-            return cell, ot, False
-        # Fall through: no unassigned match, use any candidate.
+            for cell, ot in unassigned_candidates:
+                if not _is_already_placed(cell):
+                    return cell, ot, False
+            # All unassigned candidates already placed — fall through.
 
-    # Sort all candidates and return the best.
+    # Sort all candidates and return the best non-placed one.
     candidates.sort(key=_sort_key)
-    cell, ot = candidates[0]
-    return cell, ot, False
+    for cell, ot in candidates:
+        if not _is_already_placed(cell):
+            return cell, ot, False
+    return None, None, False
