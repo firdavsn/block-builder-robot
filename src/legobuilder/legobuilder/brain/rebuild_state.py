@@ -118,7 +118,7 @@ def rebuild_placed_grid(
             dx = det.center_xyz[0] - float(pos[0])
             dy = det.center_xyz[1] - float(pos[1])
             dz = det.center_xyz[2] - float(pos[2])
-            logger.info(
+            logger.debug(
                 f"rebuild: matched (r,c,l)={cell} <- {det.obj_type.name} "
                 f"[{det.center_xyz[0]:.4f}, {det.center_xyz[1]:.4f}, "
                 f"{det.center_xyz[2]:.4f}] "

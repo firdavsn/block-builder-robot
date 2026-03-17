@@ -40,6 +40,7 @@ from legobuilder.config import (
     PICK_TILT,
     BLOCK_SIZE,
     BLOCK_TOP_OFFSET,
+    GRIPPER_MOTOR_CLOSED_RAD,
     grip_check_roll as get_grip_check_roll,
 )
 
@@ -153,6 +154,7 @@ class BuildPipeline:
             ),
             structure=structure,
             on_nod_complete_callback=self._on_nod_complete,
+            post_event_fn=self._post_event,
         )
 
         self.executing_trajectory: bool = False
@@ -407,6 +409,12 @@ class BuildPipeline:
 
         # Store detected pile for process_next_object to use later
         self._detected_pile = detected_pile
+
+        # Store grid-side detections for pickup roll computation
+        self.structure.detected_grid_objects = [
+            obj for obj in detected_objects
+            if obj.center_xyz[0] <= PILE_X_MIN and obj.obj_type.is_block()
+        ]
 
         if self.executing_trajectory or self._primary_ik_id is not None:
             if self._get_t() >= self._validation_grace_until:
@@ -1751,15 +1759,30 @@ class BuildPipeline:
         if (current_q is not None
                 and len(current_q) == len(JOINT_NAMES)):
             q_lifted[0] = current_q[0]
+
+        # Lift with gripper still closed to avoid destroying the structure
+        q_lifted_closed = q_lifted.copy()
+        q_lifted_closed[5] = GRIPPER_MOTOR_CLOSED_RAD
+
         return [
+            # 1. Lift to safe height with gripper closed
             TrajectoryState(
                 final_state=ManipulatorState(
-                    q=q_lifted,
+                    q=q_lifted_closed,
                     qd=np.zeros(len(JOINT_NAMES)),
                 ),
                 min_duration=DURATION / 2,
                 delay_before=delay_before,
             ),
+            # 2. Open gripper at safe height
+            TrajectoryState(
+                final_state=ManipulatorState(
+                    q=q_lifted,
+                    qd=np.zeros(len(JOINT_NAMES)),
+                ),
+                min_duration=self.structure.GRIPPER_DELAY,
+            ),
+            # 3. Return to Q_SCAN
             TrajectoryState(
                 final_state=ManipulatorState(
                     q=Q_SCAN.copy(),

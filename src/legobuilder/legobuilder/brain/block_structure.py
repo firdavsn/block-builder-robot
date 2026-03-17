@@ -169,6 +169,8 @@ class BlockStructure:
         self.logger = logger
         self.placed_grid = np.zeros_like(self.block_grid, dtype=int)
     
+        self.detected_grid_objects: list = []
+
         self.separator = BlockSeparation(
             pick_tilt=PICK_TILT,
             pick_duration=self.PICK_DURATION,
@@ -826,8 +828,11 @@ class BlockStructure:
             Chosen pickup roll (radians).
         """
         base_roll = -obj.angle if obj.angle is not None else 0.0
+        
+        self.logger.info(f"compute_pickup_roll len(all_detections)={len(all_detections)}")
 
         if obj.corner_xys is None or len(obj.corner_xys) != 4:
+            self.logger.info(f'compute_pickup_roll obj.corner_xys check')
             return base_roll
 
         # Augment detections with invisible (occluded) placed blocks
@@ -869,9 +874,12 @@ class BlockStructure:
         # Collect face centers from all other blocks
         other_face_centers = []
         for det in augmented:
+            self.logger.info(f"det in augmented = {det}")
             if det is obj:
+                self.logger.info(f"  is obj")
                 continue
             if det.corner_xys is None or len(det.corner_xys) != 4:
+                self.logger.info(f"  corner_xys check")
                 continue
             det_corners_3d = [
                 np.array([cx, cy, det.center_xyz[2]])
@@ -883,6 +891,7 @@ class BlockStructure:
                 )
 
         if not other_face_centers:
+            self.logger.info(f'compute_pickup_roll other_face_centers check')
             return base_roll
 
         # For each face, find min distance to any other block's face
@@ -891,14 +900,16 @@ class BlockStructure:
             min_dist = min(
                 np.linalg.norm(fc - ofc) for ofc in other_face_centers
             )
-            # self.logger.info(f"fc={fc}, min_dist={min_dist}")
+            self.logger.info(f"fc={fc}, min_dist={min_dist}")
             face_min_dists.append(min_dist)
 
         worst_face_idx = int(np.argmin(face_min_dists))
+        self.logger.info(f"compute_pickup_roll worst_face_idx={worst_face_idx}")
         
         # Indices 0,1 correspond to the faces the gripper jaws grip
         # at base_roll.  When they are obstructed, rotate by pi/2.
         if worst_face_idx in (2, 3):
+        # if worst_face_idx in (0, 1):
             return wrap_roll(base_roll + pi / 2)
         return base_roll
 
@@ -1010,9 +1021,12 @@ class BlockStructure:
             pick_z = center_z + PICK_Z
         p_pick = np.array([x, y, pick_z])
 
-        pickup_roll = -obj.angle if obj.angle is not None else 0.0
-
-        # pickup_roll = self.compute_pickup_roll(obj, detected_objects)
+        # pickup_roll = -obj.angle if obj.angle is not None else 0.0
+        self.logger.info(f"calling compute_pickup_roll in plan_grasp")
+        if p_pick[0] <= PILE_X_MIN:
+            pickup_roll = self.compute_pickup_roll(obj, self.detected_grid_objects)
+        else:
+            pickup_roll = self.compute_pickup_roll(obj, detected_objects)
         
         if p_pick[0] > PILE_X_MIN:
             connected_directions = self.get_connected_directions(obj)
