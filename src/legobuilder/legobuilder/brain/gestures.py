@@ -309,7 +309,7 @@ class GestureManager:
         burst = self._build_nod_trajectory(hover_q)
         self._publish_trajectory(burst, TrajectoryCommandMsg.COMMAND_REPLACE)
         # Timer for nod duration
-        nod_duration = 3 * 2 * 0.35  # 3 cycles * 2 half-cycles * 0.35s each = 2.1s
+        nod_duration = 3 * 2 * 0.8  # 3 cycles * 2 half-cycles * 0.8s each = 4.8s
         self._set_timer(nod_duration, self._on_nod_complete)
 
     def _build_nod_trajectory(self, hover_q):
