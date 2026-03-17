@@ -12,6 +12,18 @@ from math import pi, atan2
 from dataclasses import dataclass, field
 from legobuilder.schemas import ObjectType
 from legobuilder.vision.hsv_presets import HSV_PRESETS, Color
+from rclpy.impl.rcutils_logger import RcutilsLogger
+
+# ── Logging Control ──────────────────────────────────────────────────
+INFO_MODE = True  # Set False to suppress all self.logger.info() calls
+
+_original_rcutils_info = RcutilsLogger.info
+
+def _guarded_info(self, message, **kwargs):
+    if INFO_MODE:
+        return _original_rcutils_info(self, message, **kwargs)
+
+RcutilsLogger.info = _guarded_info
 
 def wrap_roll(angle: float) -> float:
     """Wrap an angle to [-pi, pi] to match IK solver roll range."""
@@ -192,7 +204,7 @@ SEPARATION_RADIAL_NUDGE = 0.05     # m, how far to move outward
 # ── Collision Detection & Recovery ──────────────────────────────────
 COLLISION_DETECTION = True
 POSITION_ERROR_THRESHOLD = 1.0  # radians
-VELOCITY_ERROR_THRESHOLD = 1.5  # rad/s
+VELOCITY_ERROR_THRESHOLD = 6.0  # rad/s
 EFFORT_ERROR_THRESHOLD = 3.0  # Nm
 COLLISION_WAIT_DURATION = 2.0  # seconds to wait after collision
 

@@ -410,12 +410,6 @@ class BuildPipeline:
         # Store detected pile for process_next_object to use later
         self._detected_pile = detected_pile
 
-        # Store grid-side detections for pickup roll computation
-        self.structure.detected_grid_objects = [
-            obj for obj in detected_objects
-            if obj.center_xyz[0] <= PILE_X_MIN and obj.obj_type.is_block()
-        ]
-
         if self.executing_trajectory or self._primary_ik_id is not None:
             if self._get_t() >= self._validation_grace_until:
                 self._precompute_manager.validate_queue(
@@ -1334,10 +1328,10 @@ class BuildPipeline:
                     (npos[0], npos[1], npos[2]),
                     angle=self.structure.roll,
                 ))
+
         pickup_roll = self.structure.compute_pickup_roll(
-            virtual_obj, neighbor_detections,
+            virtual_obj, neighbor_detections, alternate_grip_convention=True
         )
-        self.logger.info(f"start_mistake_removal pickup_roll={pickup_roll}")
         pick_o = np.array([PICK_TILT, pickup_roll])
 
         approach_height = self.structure.APPROACH_HEIGHT

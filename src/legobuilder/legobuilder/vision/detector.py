@@ -448,7 +448,31 @@ class DetectorNode(Node):
         detected_corners = self.detect_base_grid(self._latest_scan_map, min_corner_detection=2)
         # detected_corners = self.detect_base_grid_from_corner(self._latest_scan_map)
         level_results = self.detector.perceive_from_worldmap(self._latest_scan_map)
+        for _level, contour_infos in level_results:
+            self.logger.info(f"after perceive. level={_level}")
+            for ci in contour_infos:
+                self.logger.info(f"    center_xy={ci.center_xy}, center_z={ci.center_z}")
         self._apply_grid_correction(detected_corners, level_results)
+        for _level, contour_infos in level_results:
+            self.logger.info(f"after grid correction. level={_level}")
+            for ci in contour_infos:
+                self.logger.info(f"    center_xy={ci.center_xy}, center_z={ci.center_z}")
+
+        if detected_corners is not None:
+            grid_quad = detected_corners[[0, 1, 3, 2]]  # bl,br,tr,tl (CCW)
+            filtered_results = []
+            for level, contour_infos in level_results:
+                if level == 0:
+                    contour_infos = [
+                        c for c in contour_infos
+                        if not self._point_in_quad(c.center_xy, grid_quad)
+                    ]
+                filtered_results.append((level, contour_infos))
+            level_results = filtered_results
+        for _level, contour_infos in level_results:
+            self.logger.info(f"after filter. level={_level}")
+            for ci in contour_infos:
+                self.logger.info(f"    center_xy={ci.center_xy}, center_z={ci.center_z}")
 
         all_contour_infos = []
         for _level, contour_infos in level_results:

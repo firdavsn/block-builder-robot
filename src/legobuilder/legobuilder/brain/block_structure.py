@@ -7,10 +7,14 @@ Used by BuildPipeline to coordinate the 3-phase build state machine.
 
 import numpy as np
 import json
+import os
 from collections import deque
 from math import atan2, cos, pi, sin
 from copy import deepcopy
 from typing import Optional
+
+import matplotlib
+import matplotlib.pyplot as plt
 
 from legobuilder.schemas import ObjectType, Object, Color, Direction
 from legobuilder.kinematics.trajectory import TrajectoryState
@@ -64,6 +68,69 @@ def is_point_reachable(p: np.ndarray) -> bool:
             or p[0] <= 0 or p[1] <= 0 or p[2] < 0):
         return False
     return True
+
+
+_DEBUG_DIR = os.path.expanduser('/home/robot/robotws/src/legobuilder/tmp')
+
+
+def debug_compute_pickup_roll(obj_face_centers, other_face_centers, obj, augmented):
+    """Save debug plots for compute_pickup_roll face/corner geometry."""
+    os.makedirs(_DEBUG_DIR, exist_ok=True)
+
+    # Plot 1: Face Centers
+    fig, ax = plt.subplots(figsize=(10, 10))
+    # Target face centers
+    for i, fc in enumerate(obj_face_centers):
+        ax.scatter(fc[0], fc[1], c='red', s=100, zorder=5)
+        ax.annotate(f'target face {i}', (fc[0], fc[1]),
+                    textcoords='offset points', xytext=(5, 5), fontsize=8, color='red')
+    # Other face centers
+    for ofc in other_face_centers:
+        ax.scatter(ofc[0], ofc[1], c='blue', s=40, zorder=4, alpha=0.6)
+    # Target center
+    ax.scatter(obj.center_xyz[0], obj.center_xyz[1], c='red', s=200, marker='x', zorder=6)
+    ax.annotate('target center', (obj.center_xyz[0], obj.center_xyz[1]),
+                textcoords='offset points', xytext=(5, -10), fontsize=8, color='red')
+    ax.set_aspect('equal')
+    ax.set_xlabel('x (m)')
+    ax.set_ylabel('y (m)')
+    ax.set_title('Face Centers (red=target, blue=other)')
+    ax.grid(True, alpha=0.3)
+    fig.savefig(os.path.join(_DEBUG_DIR, 'debug_face_centers.png'), dpi=150, bbox_inches='tight')
+    plt.show()
+    plt.close(fig)
+
+    # Plot 2: Object Corners
+    fig, ax = plt.subplots(figsize=(10, 10))
+    # Target obj corners as closed polygon
+    if obj.corner_xys is not None and len(obj.corner_xys) == 4:
+        xs = [c[0] for c in obj.corner_xys] + [obj.corner_xys[0][0]]
+        ys = [c[1] for c in obj.corner_xys] + [obj.corner_xys[0][1]]
+        ax.plot(xs, ys, 'r-', linewidth=2, zorder=5, label='target')
+        ax.scatter([c[0] for c in obj.corner_xys], [c[1] for c in obj.corner_xys],
+                   c='red', s=60, zorder=6)
+    ax.scatter(obj.center_xyz[0], obj.center_xyz[1], c='red', s=200, marker='x', zorder=7)
+    # Augmented objects
+    for det in augmented:
+        if det is obj:
+            continue
+        if det.corner_xys is not None and len(det.corner_xys) == 4:
+            xs = [c[0] for c in det.corner_xys] + [det.corner_xys[0][0]]
+            ys = [c[1] for c in det.corner_xys] + [det.corner_xys[0][1]]
+            ax.plot(xs, ys, 'b-', linewidth=1.5, alpha=0.7, zorder=3)
+            ax.scatter([c[0] for c in det.corner_xys], [c[1] for c in det.corner_xys],
+                       c='blue', s=30, zorder=4, alpha=0.7)
+        center = det.center_xyz if hasattr(det, 'center_xyz') else None
+        if center is not None:
+            ax.scatter(center[0], center[1], c='blue', s=100, marker='+', zorder=5, alpha=0.7)
+    ax.set_aspect('equal')
+    ax.set_xlabel('x (m)')
+    ax.set_ylabel('y (m)')
+    ax.set_title('Object Corners (red=target, blue=augmented)')
+    ax.grid(True, alpha=0.3)
+    fig.savefig(os.path.join(_DEBUG_DIR, 'debug_corners.png'), dpi=150, bbox_inches='tight')
+    plt.show()
+    plt.close(fig)
 
 
 def _make_virtual_object(
@@ -854,6 +921,7 @@ class BlockStructure:
         self,
         obj: Object,
         all_detections: list[Object],
+        alternate_grip_convention: bool = False
     ) -> float:
         """Compute pickup roll that avoids the most obstructed side.
 
@@ -869,6 +937,8 @@ class BlockStructure:
             The block to be picked up.
         all_detections : list[Object]
             Other detected blocks in the scene.
+        alternate_grip_convention : bool
+            If true check worst_face_idx in (2,3) else (0,1)
 
         Returns
         -------
@@ -876,6 +946,10 @@ class BlockStructure:
             Chosen pickup roll (radians).
         """
         base_roll = -obj.angle if obj.angle is not None else 0.0
+
+        # self.logger.info(f"compute_pickup_roll center_xyzs")
+        # for d in all_detections:
+        #     self.
         
         if obj.corner_xys is None or len(obj.corner_xys) != 4:
             return base_roll
@@ -935,20 +1009,26 @@ class BlockStructure:
         if not other_face_centers:
             return base_roll
 
+        debug_compute_pickup_roll(obj_face_centers, other_face_centers, obj, augmented)
+
         # For each face, find min distance to any other block's face
         face_min_dists = []
         for fc in obj_face_centers:
             min_dist = min(
                 np.linalg.norm(fc - ofc) for ofc in other_face_centers
             )
+            self.logger.info(f"fc={fc}, min_dist={min_dist}")
             face_min_dists.append(min_dist)
 
         worst_face_idx = int(np.argmin(face_min_dists))
+        self.logger.info(f"worst_face_idx={worst_face_idx}")
         
         # Indices 0,1 correspond to the faces the gripper jaws grip
         # at base_roll.  When they are obstructed, rotate by pi/2.
+        check_idxs = (0, 1) if not alternate_grip_convention else (2,3)
+        # if worst_face_idx in (0, 1):
         # if worst_face_idx in (2, 3):
-        if worst_face_idx in (0, 1):
+        if worst_face_idx in check_idxs:
             return -wrap_roll(base_roll + pi / 2)
         return base_roll
 
@@ -1008,7 +1088,7 @@ class BlockStructure:
                 len(obj.face_conns_xyzs),
                 np.linalg.norm(obj.center_xyz[:2] - BASE_MOTOR_POS[:2]),
             ),
-        )
+        )   
         for detected_obj in sorted_objects:
             if detected_obj.obj_type == target_block:
                 num_connected_faces = len(detected_obj.face_conns_xyzs)
@@ -1077,7 +1157,8 @@ class BlockStructure:
                     pickup_roll, connected_directions
                 )
         else:
-            pickup_roll = self.compute_pickup_roll(obj, self.detected_grid_objects)
+            pickup_roll = self.compute_pickup_roll(obj, self.detected_grid_objects, alternate_grip_convention=True)
+            self.logger.info(f"plan_grasp pickup_roll: {pickup_roll}, len(det_grid_objs)={len(self.detected_grid_objects)}")
 
 
         # if blocks_attached == 1:

@@ -41,6 +41,7 @@ from legobuilder.config import (
     VERIFY_SCAN_TILT,
     VERIFY_TARGET_CENTERED,
     grip_check_roll,
+    PILE_X_MIN
 )
 
 from legobuilder_interfaces.msg import (
@@ -398,6 +399,12 @@ class StructureScanner:
             self._accumulated_detections.extend(detected_objects)
             self._orbit_index += 1
             self._move_to_orbit_waypoint()
+    
+        self.structure.detected_grid_objects = [
+            obj for obj in detected_objects
+            if obj.center_xyz[0] <= PILE_X_MIN and obj.obj_type.is_block()
+        ]
+        
 
     # ── Timer callbacks ───────────────────────────────────────────────
 
