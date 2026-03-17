@@ -470,7 +470,7 @@ TEST_GRIPPER_EFFORT = -1.0  # Nm, constant closing effort (CALIBRATE)
 
 # ── Calibration ────────────────────────────────────────────
 CALIBRATE_Z = False # Whether to produce a z error map before building structure
-CALIBRATE_XY = False # Whether to produce an xy error map before building structure
+CALIBRATE_XY = True # Whether to produce an xy error map before building structure
 USE_EXISTING_XY_CALIBRATIONS = True  # If CALIBRATE_XY is False, load xy_calibrations.csv instead of offsets_default.csv
 USE_EXISTING_Z_CALIBRATIONS = False   # If CALIBRATE_Z is False, load z_calibration.csv on startup
 CALIBRATE_GRID_COORDS = False        # detect grid corners from overhead camera at startup
