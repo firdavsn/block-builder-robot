@@ -14,7 +14,7 @@ from rclpy.node import Node
 
 import cv_bridge
 from sensor_msgs.msg import Image, JointState
-from std_msgs.msg import Bool, ColorRGBA
+from std_msgs.msg import Bool, ColorRGBA, String as StringMsg
 from visualization_msgs.msg import Marker, MarkerArray
 from builtin_interfaces.msg import Duration
 from geometry_msgs.msg import Point
@@ -374,6 +374,10 @@ class BrainNode(Node):
                 GridCoordsMsg, '/grid_coords',
                 self._recv_grid_coords, 10,
             )
+        self.create_subscription(
+            StringMsg, '/structure_json_path',
+            self._recv_structure_json_path, 1
+        )
 
         # ── Detections visualization ──────────────────────────────────
         self.bridge = cv_bridge.CvBridge()
@@ -964,7 +968,28 @@ class BrainNode(Node):
             TrajectoryCommandMsg.COMMAND_REPLACE,
         )
         self.pipeline.executing_trajectory = True
-
+        
+    def _recv_structure_json_path(self, msg: StringMsg):
+        # Load new structure
+        json_path = msg.data
+        new_structure = BlockStructure.from_json(json_path, self.logger)
+        
+        # Update old structure fields
+        self.structure.block_grid = new_structure.block_grid
+        self.structure.blocks_to_place = deque()
+        self.structure.visible_blocks = set()
+        self.structure.invisible_blocks = set()
+        self.structure.placed_grid = np.zeros_like(self.structure.block_grid, dtype=int)
+        self.structure.detected_grid_objects = []
+        
+        # Logging
+        self.logger.info(f"Successfully loaded new structure from {json_path}")
+        self.logger.info(f"   block_grid={self.structure.block_grid}")
+        self.logger.info(f"   blocks_to_place={self.structure.blocks_to_place}")
+        self.logger.info(f"   visible_blocks={self.structure.visible_blocks}")
+        self.logger.info(f"   invisible_blocks={self.structure.invisible_blocks}")
+        self.logger.info(f"   placed_grid={self.structure.placed_grid}")
+        self.logger.info(f"   detected_grid_objects={self.structure.detected_grid_objects}")
 
 def main(args=None):
     """Spin the brain node until interrupted."""

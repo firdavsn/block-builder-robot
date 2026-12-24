@@ -17,9 +17,12 @@ import json
 import signal
 from collections import deque
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
+
+_ASSEMBLIES_DIR = Path(__file__).resolve().parents[2] / "assemblies"
 
 
 _clients: list[asyncio.Queue] = []
@@ -144,6 +147,23 @@ async def event_stream(request: Request):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@app.get("/assemblies")
+def list_assemblies():
+    """Return list of available assembly JSON filenames."""
+    files = sorted(p.name for p in _ASSEMBLIES_DIR.glob("*.json"))
+    return JSONResponse(content=files)
+
+
+@app.get("/assemblies/{filename}")
+def get_assembly(filename: str):
+    """Return the contents of an assembly JSON file."""
+    path = (_ASSEMBLIES_DIR / filename).resolve()
+    if not path.is_relative_to(_ASSEMBLIES_DIR.resolve()) or not path.exists():
+        return JSONResponse(content={"error": "not found"}, status_code=404)
+    data = json.loads(path.read_text())
+    return JSONResponse(content=data)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -286,6 +306,12 @@ _DASHBOARD_HTML = """\
   <div class="card top-row">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
       <h2 style="margin-bottom:0;">Block Structure</h2>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <select id="assembly-select" style="font-family:inherit;font-size:0.8rem;padding:4px 8px;border:1px solid #D9D0C1;border-radius:4px;background:#fff;">
+          <option value="">-- Select Assembly --</option>
+        </select>
+        <button id="set-structure-btn" style="font-family:inherit;font-size:0.8rem;padding:4px 12px;border:1px solid #D9D0C1;border-radius:4px;background:#1f6feb;color:#fff;cursor:pointer;">Set Structure</button>
+      </div>
       <div class="toggle-wrap">
         <span>Show Full</span>
         <label class="toggle-switch">
@@ -924,9 +950,75 @@ document.getElementById('toggle-full-structure').addEventListener('change', func
   showFullStructure = this.checked;
   if (blockGrid && placedGrid) buildScene(blockGrid, placedGrid);
 });
+
+// ── Assembly selector ────────────────────────────────────────────
+const COLOR_TO_INT = { yellow: 1, blue: 2, green: 3, red: 4, orange: 5 };
+
+function assemblyToBlockGrid(data) {
+  const gs = data.metadata.gridSize;
+  const rows = gs.width, cols = gs.length, layers = gs.height;
+  // Create 3D grid [row][col][layer] filled with 0
+  const grid = [];
+  for (let r = 0; r < rows; r++) {
+    grid[r] = [];
+    for (let c = 0; c < cols; c++) {
+      grid[r][c] = new Array(layers).fill(0);
+    }
+  }
+  for (const block of data.blocks) {
+    const col = block.position.x;
+    const row = block.position.y;
+    const layer = block.position.z - 1; // z=1 is ground, map to index 0
+    if (row >= 0 && row < rows && col >= 0 && col < cols && layer >= 0 && layer < layers) {
+      grid[row][col][layer] = COLOR_TO_INT[block.color] || 1;
+    }
+  }
+  return grid;
+}
+
+// Populate dropdown
+fetch('/assemblies')
+  .then(r => r.json())
+  .then(files => {
+    const sel = document.getElementById('assembly-select');
+    files.forEach(f => {
+      const opt = document.createElement('option');
+      opt.value = f;
+      opt.textContent = f.replace('.json', '');
+      sel.appendChild(opt);
+    });
+  })
+  .catch(() => {});
+
+// On selection, load and preview
+document.getElementById('assembly-select').addEventListener('change', function() {
+  const filename = this.value;
+  if (!filename) return;
+  fetch('/assemblies/' + encodeURIComponent(filename))
+    .then(r => r.json())
+    .then(data => {
+      if (data.error) return;
+      const grid = assemblyToBlockGrid(data);
+      const emptyGrid = JSON.parse(JSON.stringify(grid)); // all zeros for placed
+      for (let r = 0; r < emptyGrid.length; r++)
+        for (let c = 0; c < emptyGrid[r].length; c++)
+          emptyGrid[r][c] = new Array(emptyGrid[r][c].length).fill(0);
+      showFullStructure = true;
+      document.getElementById('toggle-full-structure').checked = true;
+      buildScene(grid, emptyGrid);
+    })
+    .catch(() => {});
+});
+
+// Set Structure button — client-side only for now
+document.getElementById('set-structure-btn').addEventListener('click', function() {
+  const sel = document.getElementById('assembly-select');
+  console.log('Set Structure clicked:', sel.value || '(none selected)');
+});
 </script>
 </body>
 </html>
+
 """
 
 
